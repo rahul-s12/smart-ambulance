@@ -48,6 +48,8 @@ test('API stores phone GPS updates and returns an OSRM ETA', async (t) => {
     capturedAt: '2026-11-03T10:00:00.000Z',
     destination: { hospitalName: 'City Hospital', latitude: 12.9352, longitude: 77.6245 },
   };
+  const start = await fetch(`${base}/api/ambulances/AMB-001/trip/start`, { method: 'POST' });
+  body.tripId = (await start.json()).trip.tripId;
   const created = await fetch(`${base}/api/ambulances/AMB-001/location`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   assert.equal(created.status, 201);
   const result = await created.json();
@@ -55,6 +57,19 @@ test('API stores phone GPS updates and returns an OSRM ETA', async (t) => {
   const latest = await (await fetch(`${base}/api/ambulances/AMB-001/location`)).json();
   assert.equal(latest.location.destination.hospitalName, 'City Hospital');
   assert.equal(latest.location.route.provider, 'osrm');
+  const ended = await fetch(`${base}/api/ambulances/AMB-001/trip/end`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tripId: body.tripId }) });
+  assert.equal(ended.status, 200);
+  const afterEnd = await (await fetch(`${base}/api/ambulances/AMB-001/location`)).json();
+  assert.equal(afterEnd.trip.status, 'ended');
+  assert.equal(afterEnd.location, null);
+  const late = await fetch(`${base}/api/ambulances/AMB-001/location`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal(late.status, 409);
+  const next = await (await fetch(`${base}/api/ambulances/AMB-001/trip/start`, { method: 'POST' })).json();
+  assert.notEqual(next.trip.tripId, body.tripId);
+  const nextLocation = await (await fetch(`${base}/api/ambulances/AMB-001/location`)).json();
+  assert.equal(nextLocation.location, null);
+  const oldEnd = await fetch(`${base}/api/ambulances/AMB-001/trip/end`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tripId: body.tripId }) });
+  assert.equal(oldEnd.status, 409);
 });
 
 test('API rejects incomplete GPS updates', async (t) => {

@@ -42,10 +42,13 @@ The backend defaults to IPv4 (`MONGODB_IP_FAMILY=4`) because recent Node release
 
 The mobile app should send a GPS update while an active trip is running:
 
+First call `POST /api/ambulances/{ambulanceId}/trip/start` and retain the returned `trip.tripId`. Include that ID in every location update, then call `POST /api/ambulances/{ambulanceId}/trip/end` with `{ "tripId": "..." }` when the trip ends. A new trip ID replaces the previous active trip. Old or ended trip IDs are rejected. The location GET response includes `trip` and returns `location: null` unless the current trip is active. Existing historical locations without a trip ID are retained but are not treated as an active trip.
+
 `POST /api/ambulances/{ambulanceId}/location`
 
 ```json
 {
+  "tripId": "returned-trip-id",
   "latitude": 12.9716,
   "longitude": 77.5946,
   "accuracyMeters": 8,

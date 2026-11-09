@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { validateReading } from './telemetry.js';
 import { createLocationRecord, validateLocationUpdate } from './location.js';
 import { createRouteCache } from './routing.js';
@@ -50,20 +51,40 @@ export function createApi({ store, simulator, routeService }) {
         return json(response, 200, { readings: await store.history(ambulanceId, limit), simulated: true });
       }
       const locationMatch = url.pathname.match(/^\/api\/ambulances\/([^/]+)\/location$/);
+      const tripMatch = url.pathname.match(/^\/api\/ambulances\/([^/]+)\/trip\/(start|end)$/);
+      if (request.method === 'POST' && tripMatch) {
+        const ambulanceId = decodeURIComponent(tripMatch[1]).trim();
+        if (!ambulanceId) return json(response, 422, { errors: ['ambulanceId is required.'] });
+        if (tripMatch[2] === 'start') {
+          const trip = await store.startTrip({ ambulanceId, tripId: randomUUID(), status: 'active', startedAt: new Date().toISOString() });
+          events.emit('trip', trip);
+          return json(response, 201, { trip });
+        }
+        const body = await readJson(request);
+        if (typeof body.tripId !== 'string' || !body.tripId) return json(response, 422, { errors: ['tripId is required.'] });
+        const trip = await store.endTrip(ambulanceId, body.tripId, new Date().toISOString());
+        if (!trip) return json(response, 409, { error: 'Trip is not active or does not match.' });
+        events.emit('trip', trip);
+        return json(response, 200, { trip });
+      }
       if (request.method === 'GET' && locationMatch) {
         const ambulanceId = decodeURIComponent(locationMatch[1]);
-        return json(response, 200, { location: await store.latestLocation(ambulanceId) });
+        const trip = await store.tripState(ambulanceId);
+        return json(response, 200, { trip, location: trip?.status === 'active' ? await store.latestLocation(ambulanceId, trip.tripId) : null });
       }
       if (request.method === 'GET' && url.pathname === '/api/stream') {
         response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
         response.write(': Smart Ambulance simulated telemetry stream\n\n');
         const onReading = (reading) => response.write(`event: telemetry\ndata: ${JSON.stringify(reading)}\n\n`);
         const onLocation = (location) => response.write(`event: location\ndata: ${JSON.stringify(location)}\n\n`);
+        const onTrip = (trip) => response.write(`event: trip\ndata: ${JSON.stringify(trip)}\n\n`);
         events.on('reading', onReading);
         events.on('location', onLocation);
+        events.on('trip', onTrip);
         request.on('close', () => {
           events.off('reading', onReading);
           events.off('location', onLocation);
+          events.off('trip', onTrip);
         });
         return;
       }
@@ -79,7 +100,10 @@ export function createApi({ store, simulator, routeService }) {
         if (!ambulanceId.trim()) return json(response, 422, { errors: ['ambulanceId is required.'] });
         const update = await readJson(request);
         const errors = validateLocationUpdate(update);
+        if (typeof update.tripId !== 'string' || !update.tripId) errors.push('tripId is required.');
         if (errors.length) return json(response, 422, { errors });
+        const trip = await store.tripState(ambulanceId);
+        if (trip?.status !== 'active' || trip.tripId !== update.tripId) return json(response, 409, { error: 'Trip is not active or does not match.' });
         let route = null;
         try {
           route = await routes.routeFor(ambulanceId, update, update.destination);
@@ -87,8 +111,10 @@ export function createApi({ store, simulator, routeService }) {
           console.warn(`Could not calculate OSRM route for ${ambulanceId}: ${error.message}`);
         }
         const location = createLocationRecord({ ambulanceId, update, route });
+        location.tripId = update.tripId;
         await store.saveLocation(location);
-        events.emit('location', location);
+        const currentTrip = await store.tripState(ambulanceId);
+        if (currentTrip?.status === 'active' && currentTrip.tripId === update.tripId) events.emit('location', location);
         return json(response, 201, { accepted: true, location });
       }
       return json(response, 404, { error: 'Not found' });
