@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../trip/trip_controller.dart';
+import '../trip/trip_store.dart';
 import 'location_tracker.dart';
 
 class RouteEstimate {
@@ -26,9 +27,13 @@ class LocationUploadResult {
 }
 
 abstract interface class LocationApi {
+  Future<String> startTrip(String ambulanceId);
+  Future<void> endTrip(String ambulanceId, String tripId);
+  Future<bool> isTripEnded(String ambulanceId, String tripId);
   Future<LocationUploadResult> upload({
     required AmbulanceLocation location,
     required ActiveTrip trip,
+    required String tripId,
   });
 }
 
@@ -42,10 +47,51 @@ class CloudLocationApi implements LocationApi {
 
   bool get isConfigured => baseUrl.trim().isNotEmpty;
 
+  Future<Map<String, dynamic>> _post(String ambulanceId, String path, Map<String, dynamic> body) async {
+    if (!isConfigured) throw StateError('Cloud API URL is not configured.');
+    final root = baseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
+    final uri = Uri.parse('$root/api/ambulances/${Uri.encodeComponent(ambulanceId.trim())}/$path');
+    final request = await _httpClient.postUrl(uri).timeout(const Duration(seconds: 10));
+    request.headers.contentType = ContentType.json;
+    request.write(jsonEncode(body));
+    final response = await request.close().timeout(const Duration(seconds: 10));
+    final text = await utf8.decoder.bind(response).join().timeout(const Duration(seconds: 10));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw HttpException('Cloud request failed: HTTP ${response.statusCode}', uri: uri);
+    }
+    return jsonDecode(text) as Map<String, dynamic>;
+  }
+
+  @override
+  Future<String> startTrip(String ambulanceId) async {
+    final body = await _post(ambulanceId, 'trip/start', {});
+    final id = (body['trip'] as Map)['tripId'];
+    if (id is! String || id.isEmpty) throw const FormatException('Missing trip ID');
+    return id;
+  }
+
+  @override
+  Future<void> endTrip(String ambulanceId, String tripId) async {
+    await _post(ambulanceId, 'trip/end', {'tripId': tripId});
+  }
+
+  @override
+  Future<bool> isTripEnded(String ambulanceId, String tripId) async {
+    final root = baseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
+    final uri = Uri.parse('$root/api/ambulances/${Uri.encodeComponent(ambulanceId.trim())}/location');
+    final request = await _httpClient.getUrl(uri).timeout(const Duration(seconds: 10));
+    final response = await request.close().timeout(const Duration(seconds: 10));
+    final text = await utf8.decoder.bind(response).join().timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) throw HttpException('Cloud status unavailable', uri: uri);
+    final trip = (jsonDecode(text) as Map)['trip'];
+    return trip is Map && trip['tripId'] == tripId && trip['status'] == 'ended';
+  }
+
   @override
   Future<LocationUploadResult> upload({
     required AmbulanceLocation location,
     required ActiveTrip trip,
+    required String tripId,
   }) async {
     if (!isConfigured) {
       throw StateError(
@@ -61,6 +107,7 @@ class CloudLocationApi implements LocationApi {
     final request = await _httpClient.postUrl(uri).timeout(const Duration(seconds: 10));
     request.headers.contentType = ContentType.json;
     request.write(jsonEncode({
+      'tripId': tripId,
       'latitude': location.latitude,
       'longitude': location.longitude,
       'accuracyMeters': location.accuracyMeters,
@@ -102,19 +149,97 @@ class CloudLocationApi implements LocationApi {
 
 /// Keeps one in-flight request and sends the newest GPS fix afterwards.
 class LocationUploadController extends ChangeNotifier {
-  LocationUploadController(this._api);
+  LocationUploadController(this._api, {TripStore? store}) : _store = store ?? TripStore();
 
   final LocationApi _api;
+  final TripStore _store;
   ActiveTrip? _trip;
   AmbulanceLocation? _queuedLocation;
   bool _uploading = false;
+  Future<void>? _draining;
+  String? _tripId;
+  bool _closing = false;
+  bool _disposed = false;
+  bool _endPending = false;
+  Timer? _retryTimer;
   String status = 'Start a trip to upload GPS location.';
   DateTime? lastUploadedAt;
   RouteEstimate? route;
 
   bool get isUploading => _uploading;
+  bool get endPending => _endPending;
+
+  Future<SavedTrip?> restore() async {
+    final saved = await _store.load();
+    if (saved == null) return null;
+    _trip = saved.trip; _tripId = saved.tripId; _endPending = saved.endPending;
+    status = _endPending ? 'Trip ended locally. Waiting for cloud confirmation.' : 'Trip restored. Waiting for a GPS fix.';
+    if (_endPending) _scheduleRetry();
+    notifyListeners();
+    return saved;
+  }
+
+  Future<void> persistActiveTrip(ActiveTrip trip) async {
+    await _store.save(SavedTrip(trip, _tripId!, false));
+  }
+
+  void _scheduleRetry() {
+    _retryTimer?.cancel();
+    _retryTimer = Timer(const Duration(seconds: 15), () { if (!_disposed && _endPending) unawaited(endCloudTrip()); });
+  }
+
+  Future<bool> startCloudTrip(TripConfiguration configuration) async {
+    try {
+      status = 'Starting trip in cloud…';
+      notifyListeners();
+      _tripId = await _api.startTrip(configuration.ambulanceId);
+      return true;
+    } catch (_) {
+      status = 'Could not start trip in cloud. Check connection and try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> endCloudTrip() async {
+    final trip = _trip;
+    final id = _tripId;
+    if (trip == null || id == null) return false;
+    if (_closing) return false;
+    _closing = true;
+    _queuedLocation = null;
+    try { await _store.save(SavedTrip(trip, id, true)); } catch (_) {
+      _closing = false;
+      status = 'Could not save trip end on this phone. Try again.';
+      if (!_disposed) notifyListeners();
+      return false;
+    }
+    _endPending = true;
+    status = 'Trip ended locally. Waiting for cloud confirmation.';
+    notifyListeners();
+    await _draining;
+    try {
+      try { await _api.endTrip(trip.configuration.ambulanceId, id); } catch (_) {
+        if (!await _api.isTripEnded(trip.configuration.ambulanceId, id)) rethrow;
+      }
+      await _store.clear();
+      _tripId = null;
+      _endPending = false;
+      _retryTimer?.cancel();
+      status = 'Trip ended and confirmed by cloud.';
+      return true;
+    } catch (_) {
+      status = 'Trip ended locally. Waiting for cloud confirmation.';
+      _scheduleRetry();
+      return true;
+    } finally {
+      _closing = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
 
   void setTrip(ActiveTrip? trip) {
+    if (trip == null && _endPending) { route = null; return; }
     _trip = trip;
     _queuedLocation = null;
     route = null;
@@ -125,9 +250,9 @@ class LocationUploadController extends ChangeNotifier {
   }
 
   void submit(AmbulanceLocation location) {
-    if (_trip == null) return;
+    if (_trip == null || _tripId == null || _closing || _endPending) return;
     _queuedLocation = location;
-    if (!_uploading) unawaited(_drain());
+    if (!_uploading) _draining = _drain();
   }
 
   Future<void> _drain() async {
@@ -140,7 +265,7 @@ class LocationUploadController extends ChangeNotifier {
       status = 'Uploading location…';
       notifyListeners();
       try {
-        final result = await _api.upload(location: location, trip: trip);
+        final result = await _api.upload(location: location, trip: trip, tripId: _tripId!);
         if (_trip != trip) continue;
         route = result.route;
         lastUploadedAt = DateTime.now();
@@ -152,9 +277,12 @@ class LocationUploadController extends ChangeNotifier {
           status = 'Could not upload location. It will retry with the next GPS fix.';
         }
       }
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
     _uploading = false;
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
+
+  @override
+  void dispose() { _disposed = true; _retryTimer?.cancel(); super.dispose(); }
 }
