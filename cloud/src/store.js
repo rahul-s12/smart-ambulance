@@ -13,9 +13,11 @@ export class MongoTelemetryStore {
     await this.client.connect();
     this.readings = this.client.db(this.databaseName).collection('telemetry_readings');
     this.locations = this.client.db(this.databaseName).collection('ambulance_locations');
+    this.trips = this.client.db(this.databaseName).collection('ambulance_trip_state');
     await this.readings.createIndex({ readingId: 1 }, { unique: true });
     await this.readings.createIndex({ ambulanceId: 1, observedAt: -1 });
     await this.locations.createIndex({ ambulanceId: 1, capturedAt: -1 });
+    await this.trips.createIndex({ ambulanceId: 1 }, { unique: true });
   }
 
   async close() { await this.client.close(); }
@@ -24,11 +26,14 @@ export class MongoTelemetryStore {
   async listAmbulances() { return this.readings.aggregate([{ $sort: { observedAt: -1 } }, { $group: { _id: '$ambulanceId', latestObservedAt: { $first: '$observedAt' } } }, { $project: { _id: 0, ambulanceId: '$_id', latestObservedAt: 1 } }]).toArray(); }
   async history(ambulanceId, limit) { return this.readings.find({ ambulanceId }, { projection: { _id: 0 } }).sort({ observedAt: -1 }).limit(limit).toArray(); }
   async saveLocation(location) { await this.locations.insertOne(location); return location; }
-  async latestLocation(ambulanceId) { return this.locations.findOne({ ambulanceId }, { sort: { capturedAt: -1 }, projection: { _id: 0 } }); }
+  async latestLocation(ambulanceId, tripId) { return this.locations.findOne({ ambulanceId, ...(tripId ? { tripId } : {}) }, { sort: { capturedAt: -1 }, projection: { _id: 0 } }); }
+  async tripState(ambulanceId) { return this.trips.findOne({ ambulanceId }, { projection: { _id: 0 } }); }
+  async startTrip(trip) { await this.trips.replaceOne({ ambulanceId: trip.ambulanceId }, trip, { upsert: true }); return trip; }
+  async endTrip(ambulanceId, tripId, endedAt) { return this.trips.findOneAndUpdate({ ambulanceId, tripId, status: 'active' }, { $set: { status: 'ended', endedAt } }, { returnDocument: 'after', projection: { _id: 0 } }); }
 }
 
 export class InMemoryTelemetryStore {
-  constructor() { this.items = []; this.locations = []; }
+  constructor() { this.items = []; this.locations = []; this.trips = new Map(); }
   async connect() {}
   async close() {}
   async save(reading) { this.items.push(reading); return reading; }
@@ -39,7 +44,10 @@ export class InMemoryTelemetryStore {
   }
   async history(ambulanceId, limit) { return this.items.filter((item) => item.ambulanceId === ambulanceId).slice(-limit).reverse(); }
   async saveLocation(location) { this.locations.push(location); return location; }
-  async latestLocation(ambulanceId) { return this.locations.filter((item) => item.ambulanceId === ambulanceId).at(-1) ?? null; }
+  async latestLocation(ambulanceId, tripId) { return this.locations.filter((item) => item.ambulanceId === ambulanceId && (!tripId || item.tripId === tripId)).sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt))[0] ?? null; }
+  async tripState(ambulanceId) { return this.trips.get(ambulanceId) ?? null; }
+  async startTrip(trip) { this.trips.set(trip.ambulanceId, trip); return trip; }
+  async endTrip(ambulanceId, tripId, endedAt) { const trip = this.trips.get(ambulanceId); if (!trip || trip.tripId !== tripId || trip.status !== 'active') return null; const ended = { ...trip, status: 'ended', endedAt }; this.trips.set(ambulanceId, ended); return ended; }
 }
 
 /**
@@ -69,6 +77,10 @@ export class ResilientTelemetryStore {
           if (error?.code !== 11000) throw error;
         }
       }
+      for (const location of this.fallback.locations) {
+        await this.primary.locations.updateOne({ locationId: location.locationId }, { $setOnInsert: location }, { upsert: true });
+      }
+      for (const trip of this.fallback.trips.values()) await this.primary.startTrip(trip);
     } catch (error) {
       this.primaryAvailable = false;
       this.reportPrimaryError(error);
@@ -118,8 +130,25 @@ export class ResilientTelemetryStore {
     return location;
   }
 
-  async latestLocation(ambulanceId) {
-    return this.primaryAvailable ? this.primary.latestLocation(ambulanceId) : this.fallback.latestLocation(ambulanceId);
+  async latestLocation(ambulanceId, tripId) {
+    return this.primaryAvailable ? this.primary.latestLocation(ambulanceId, tripId) : this.fallback.latestLocation(ambulanceId, tripId);
+  }
+
+  async tripState(ambulanceId) { return this.primaryAvailable ? this.primary.tripState(ambulanceId) : this.fallback.tripState(ambulanceId); }
+  async startTrip(trip) {
+    await this.fallback.startTrip(trip);
+    if (this.primaryAvailable) try { await this.primary.startTrip(trip); } catch (error) { this.primaryAvailable = false; this.reportPrimaryError(error); }
+    return trip;
+  }
+  async endTrip(ambulanceId, tripId, endedAt) {
+    if (this.primaryAvailable) {
+      try {
+        const ended = await this.primary.endTrip(ambulanceId, tripId, endedAt);
+        if (ended) await this.fallback.startTrip(ended);
+        return ended;
+      } catch (error) { this.primaryAvailable = false; this.reportPrimaryError(error); }
+    }
+    return this.fallback.endTrip(ambulanceId, tripId, endedAt);
   }
 
   reportPrimaryError(error) {
