@@ -70,6 +70,7 @@ class _GatewayPageState extends State<GatewayPage> {
   int? _heartRate;
   int? _spo2;
   double? _temperature;
+  bool _tripOperationPending = false;
 
   @override
   void initState() {
@@ -145,13 +146,24 @@ class _GatewayPageState extends State<GatewayPage> {
   }
 
   Future<void> _startTrip(TripConfiguration configuration) async {
-    if (!_tripController.start(configuration)) return;
-    await _locationTracker.start();
+    if (_tripOperationPending) return;
+    if (configuration.validationError != null) { _tripController.start(configuration); return; }
+    _tripOperationPending = true;
+    try {
+      if (!await _locationUpload.startCloudTrip(configuration) || !mounted) return;
+      if (!_tripController.start(configuration)) return;
+      await _locationTracker.start();
+    } finally { _tripOperationPending = false; }
   }
 
   Future<void> _endTrip() async {
-    _tripController.end();
-    await _locationTracker.stop();
+    if (_tripOperationPending) return;
+    _tripOperationPending = true;
+    try {
+      if (!await _locationUpload.endCloudTrip() || !mounted) return;
+      _tripController.end();
+      await _locationTracker.stop();
+    } finally { _tripOperationPending = false; }
   }
 
   Future<void> _scan() async {

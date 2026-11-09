@@ -26,9 +26,12 @@ class LocationUploadResult {
 }
 
 abstract interface class LocationApi {
+  Future<String> startTrip(String ambulanceId);
+  Future<void> endTrip(String ambulanceId, String tripId);
   Future<LocationUploadResult> upload({
     required AmbulanceLocation location,
     required ActiveTrip trip,
+    required String tripId,
   });
 }
 
@@ -42,10 +45,39 @@ class CloudLocationApi implements LocationApi {
 
   bool get isConfigured => baseUrl.trim().isNotEmpty;
 
+  Future<Map<String, dynamic>> _post(String ambulanceId, String path, Map<String, dynamic> body) async {
+    if (!isConfigured) throw StateError('Cloud API URL is not configured.');
+    final root = baseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
+    final uri = Uri.parse('$root/api/ambulances/${Uri.encodeComponent(ambulanceId.trim())}/$path');
+    final request = await _httpClient.postUrl(uri).timeout(const Duration(seconds: 10));
+    request.headers.contentType = ContentType.json;
+    request.write(jsonEncode(body));
+    final response = await request.close().timeout(const Duration(seconds: 10));
+    final text = await utf8.decoder.bind(response).join().timeout(const Duration(seconds: 10));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw HttpException('Cloud request failed: HTTP ${response.statusCode}', uri: uri);
+    }
+    return jsonDecode(text) as Map<String, dynamic>;
+  }
+
+  @override
+  Future<String> startTrip(String ambulanceId) async {
+    final body = await _post(ambulanceId, 'trip/start', {});
+    final id = (body['trip'] as Map)['tripId'];
+    if (id is! String || id.isEmpty) throw const FormatException('Missing trip ID');
+    return id;
+  }
+
+  @override
+  Future<void> endTrip(String ambulanceId, String tripId) async {
+    await _post(ambulanceId, 'trip/end', {'tripId': tripId});
+  }
+
   @override
   Future<LocationUploadResult> upload({
     required AmbulanceLocation location,
     required ActiveTrip trip,
+    required String tripId,
   }) async {
     if (!isConfigured) {
       throw StateError(
@@ -61,6 +93,7 @@ class CloudLocationApi implements LocationApi {
     final request = await _httpClient.postUrl(uri).timeout(const Duration(seconds: 10));
     request.headers.contentType = ContentType.json;
     request.write(jsonEncode({
+      'tripId': tripId,
       'latitude': location.latitude,
       'longitude': location.longitude,
       'accuracyMeters': location.accuracyMeters,
@@ -108,11 +141,50 @@ class LocationUploadController extends ChangeNotifier {
   ActiveTrip? _trip;
   AmbulanceLocation? _queuedLocation;
   bool _uploading = false;
+  Future<void>? _draining;
+  String? _tripId;
+  bool _closing = false;
+  bool _disposed = false;
   String status = 'Start a trip to upload GPS location.';
   DateTime? lastUploadedAt;
   RouteEstimate? route;
 
   bool get isUploading => _uploading;
+
+  Future<bool> startCloudTrip(TripConfiguration configuration) async {
+    try {
+      status = 'Starting trip in cloud…';
+      notifyListeners();
+      _tripId = await _api.startTrip(configuration.ambulanceId);
+      return true;
+    } catch (_) {
+      status = 'Could not start trip in cloud. Check connection and try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> endCloudTrip() async {
+    final trip = _trip;
+    final id = _tripId;
+    if (trip == null || id == null) return false;
+    _closing = true;
+    _queuedLocation = null;
+    status = 'Ending trip in cloud…';
+    notifyListeners();
+    await _draining;
+    try {
+      await _api.endTrip(trip.configuration.ambulanceId, id);
+      _tripId = null;
+      return true;
+    } catch (_) {
+      status = 'Could not end trip in cloud. Check connection and try again.';
+      return false;
+    } finally {
+      _closing = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
 
   void setTrip(ActiveTrip? trip) {
     _trip = trip;
@@ -125,9 +197,9 @@ class LocationUploadController extends ChangeNotifier {
   }
 
   void submit(AmbulanceLocation location) {
-    if (_trip == null) return;
+    if (_trip == null || _tripId == null || _closing) return;
     _queuedLocation = location;
-    if (!_uploading) unawaited(_drain());
+    if (!_uploading) _draining = _drain();
   }
 
   Future<void> _drain() async {
@@ -140,7 +212,7 @@ class LocationUploadController extends ChangeNotifier {
       status = 'Uploading location…';
       notifyListeners();
       try {
-        final result = await _api.upload(location: location, trip: trip);
+        final result = await _api.upload(location: location, trip: trip, tripId: _tripId!);
         if (_trip != trip) continue;
         route = result.route;
         lastUploadedAt = DateTime.now();
@@ -152,9 +224,12 @@ class LocationUploadController extends ChangeNotifier {
           status = 'Could not upload location. It will retry with the next GPS fix.';
         }
       }
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
     _uploading = false;
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
+
+  @override
+  void dispose() { _disposed = true; super.dispose(); }
 }

@@ -5,12 +5,24 @@ import 'package:smart_ambulance_app/trip/trip_controller.dart';
 
 class _FakeLocationApi implements LocationApi {
   var calls = 0;
+  var ends = 0;
+
+  @override
+  Future<String> startTrip(String ambulanceId) async => 'trip-1';
+
+  @override
+  Future<void> endTrip(String ambulanceId, String tripId) async {
+    expect(tripId, 'trip-1');
+    ends++;
+  }
 
   @override
   Future<LocationUploadResult> upload({
     required AmbulanceLocation location,
     required ActiveTrip trip,
+    required String tripId,
   }) async {
+    expect(tripId, 'trip-1');
     calls++;
     return LocationUploadResult(
       route: RouteEstimate(
@@ -44,11 +56,14 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(api.calls, 0);
 
+    expect(await controller.startCloudTrip(trip.configuration), isTrue);
     controller.setTrip(trip);
     controller.submit(location);
     await Future<void>.delayed(Duration.zero);
     expect(api.calls, 1);
     expect(controller.route!.durationSeconds, 300);
     expect(controller.status, 'Location uploaded. Route ETA updated.');
+    expect(await controller.endCloudTrip(), isTrue);
+    expect(api.ends, 1);
   });
 }
