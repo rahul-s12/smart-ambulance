@@ -25,7 +25,11 @@ The dashboard proxies requests to `http://localhost:3000`, so the browser only c
 
 - Displays MongoDB-backed simulated readings and live server-sent updates.
 - Shows heart rate, SpO₂, temperature, reading history, and a trend chart.
+- Shows the selected ambulance's last GPS coordinates, accuracy, destination, route distance and ETA when available, with the age of the fix and route. Data older than two minutes is labelled stale.
+- Enter an ambulance ID using **Other ID** when it does not appear in the simulated telemetry list. Live updates arrive over the existing stream, with a 30-second refresh as a fallback.
 - Makes unavailable location, ETA, alerts, and ML results explicit. It does not create placeholder clinical values.
 - Shows connection and storage state, with error feedback when the cloud service is unavailable.
 
 No third-party dependencies are required.
+
+The cloud service must include the location endpoint and location stream from the `cloud` branch. Location and ETA are last reported values; ending a trip does not currently notify the server, so check their age before relying on them.
