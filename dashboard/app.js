@@ -1,5 +1,5 @@
 const $ = (selector) => document.querySelector(selector);
-const state = { ambulanceId: null, readings: [], location: null, stream: null, polling: null, generation: 0 };
+const state = { ambulanceId: null, readings: [], location: null, trip: null, stream: null, polling: null, generation: 0, locationRevision: 0 };
 const metric = (name, value, suffix = '') => { $(name).textContent = value == null ? '—' : `${value}${suffix}`; };
 const dateTime = (value) => new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(value));
 
@@ -46,8 +46,9 @@ function age(value) {
 function renderLocation(location) {
   state.location = location;
   if (!location) {
-    $('#locationTitle').textContent = 'Location unavailable'; $('#locationDetails').textContent = 'Waiting for a phone GPS update.'; $('#locationAge').textContent = '';
-    $('#etaTitle').textContent = 'ETA unavailable'; $('#etaDetails').textContent = 'Waiting for a route estimate.'; $('#routeAge').textContent = ''; return;
+    const ended = state.trip?.status === 'ended';
+    $('#locationTitle').textContent = ended ? 'Trip ended' : 'Location unavailable'; $('#locationDetails').textContent = ended ? 'No active trip for this ambulance.' : 'Waiting for an active trip and phone GPS update.'; $('#locationAge').textContent = '';
+    $('#etaTitle').textContent = 'ETA unavailable'; $('#etaDetails').textContent = ended ? 'The trip has ended.' : 'Waiting for a route estimate.'; $('#routeAge').textContent = ''; return;
   }
   $('#locationTitle').textContent = 'Last reported location';
   $('#locationDetails').textContent = `${Number(location.latitude).toFixed(6)}, ${Number(location.longitude).toFixed(6)}${Number.isFinite(location.accuracyMeters) ? ` · ±${Math.round(location.accuracyMeters)} m` : ''}`;
@@ -69,21 +70,26 @@ async function loadDashboard() {
     select.replaceChildren(); if (previous && !ambulances.some((unit) => unit.ambulanceId === previous)) select.add(new Option(previous, previous)); ambulances.forEach(({ ambulanceId }) => { const option = new Option(ambulanceId, ambulanceId); if (ambulanceId === previous) option.selected = true; select.add(option); });
     state.ambulanceId = select.value || ambulances[0]?.ambulanceId || null; if (!state.ambulanceId) throw new Error('No ambulances are currently reporting telemetry.');
     const id = state.ambulanceId;
+    const revision = state.locationRevision;
     const [latest, history, locationResult] = await Promise.all([request(`/api/ambulances/${encodeURIComponent(id)}/latest`), request(`/api/ambulances/${encodeURIComponent(id)}/readings?limit=30`), request(`/api/ambulances/${encodeURIComponent(id)}/location`).then((result) => ({ result })).catch((error) => ({ error }))]);
     if (generation !== state.generation || id !== state.ambulanceId) return;
-    renderLocation(locationResult.result?.location ?? null);
-    if (locationResult.error) $('#locationDetails').textContent = 'Location endpoint unavailable. Check the cloud backend version.';
+    if (revision === state.locationRevision) {
+      state.trip = locationResult.result?.trip ?? null;
+      renderLocation(state.trip?.status === 'active' && locationResult.result?.location?.tripId === state.trip.tripId ? locationResult.result.location : null);
+      if (locationResult.error) $('#locationDetails').textContent = 'Location endpoint unavailable. Check the cloud backend version.';
+    }
     state.readings = history.readings ?? []; renderLatest(latest.reading); renderReadings(state.readings); setConnection('online', health.storage === 'mongodb' ? 'Cloud connected' : 'Cloud connected — temporary storage'); connectStream();
   } catch (error) { if (generation !== state.generation) return; setConnection('offline', 'Cloud backend unavailable'); $('#storageLabel').textContent = 'Connection unavailable'; $('#lastUpdated').textContent = error.message; renderReadings([]); }
 }
 function connectStream() {
   state.stream?.close(); if (!state.ambulanceId) return; state.stream = new EventSource('/api/stream');
   state.stream.addEventListener('telemetry', (event) => { const reading = JSON.parse(event.data); if (reading.ambulanceId !== state.ambulanceId) return; state.readings = [reading, ...state.readings.filter((item) => item.readingId !== reading.readingId)].slice(0,30); renderLatest(reading); renderReadings(state.readings); setConnection('online', 'Live cloud feed'); });
-  state.stream.addEventListener('location', (event) => { const location = JSON.parse(event.data); if (location.ambulanceId === state.ambulanceId) renderLocation(location); });
+  state.stream.addEventListener('trip', (event) => { const trip = JSON.parse(event.data); if (trip.ambulanceId !== state.ambulanceId) return; state.locationRevision++; state.trip = trip; renderLocation(null); });
+  state.stream.addEventListener('location', (event) => { const location = JSON.parse(event.data); if (location.ambulanceId !== state.ambulanceId || state.trip?.status !== 'active' || location.tripId !== state.trip.tripId) return; state.locationRevision++; renderLocation(location); });
   state.stream.onerror = () => { setConnection('offline', 'Live feed interrupted — retrying'); };
 }
-$('#refreshButton').addEventListener('click', loadDashboard); $('#ambulanceSelect').addEventListener('change', (event) => { state.ambulanceId = event.target.value; renderLocation(null); renderLatest(null); loadDashboard(); });
-$('#findAmbulance').addEventListener('submit', (event) => { event.preventDefault(); state.ambulanceId = $('#ambulanceIdInput').value.trim(); if (!state.ambulanceId) return; renderLocation(null); renderLatest(null); loadDashboard(); });
+$('#refreshButton').addEventListener('click', loadDashboard); $('#ambulanceSelect').addEventListener('change', (event) => { state.ambulanceId = event.target.value; state.trip = null; state.locationRevision++; renderLocation(null); renderLatest(null); loadDashboard(); });
+$('#findAmbulance').addEventListener('submit', (event) => { event.preventDefault(); state.ambulanceId = $('#ambulanceIdInput').value.trim(); if (!state.ambulanceId) return; state.trip = null; state.locationRevision++; renderLocation(null); renderLatest(null); loadDashboard(); });
 window.addEventListener('resize', () => drawChart(state.readings));
 loadDashboard(); state.polling = setInterval(loadDashboard, 30000);
 setInterval(() => { if (state.location) renderLocation(state.location); }, 10000);
