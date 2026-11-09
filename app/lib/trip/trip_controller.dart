@@ -78,6 +78,8 @@ class TripController extends ChangeNotifier {
 
   bool get isActive => activeTrip != null;
 
+  void restore(ActiveTrip trip) { activeTrip = trip; status = 'Trip restored. Destination: ${trip.configuration.hospitalName}.'; notifyListeners(); }
+
   bool start(TripConfiguration configuration) {
     final error = configuration.validationError;
     if (error != null) {

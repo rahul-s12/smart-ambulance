@@ -78,6 +78,7 @@ class _GatewayPageState extends State<GatewayPage> {
     _locationTracker.addListener(_onLocationChanged);
     _tripController.addListener(_onTripChanged);
     _locationUpload.addListener(_onLocationUploadChanged);
+    unawaited(_restoreTrip());
     _scanSubscription = FlutterBluePlus.scanResults.listen((results) {
       if (!mounted) return;
       setState(() {
@@ -141,17 +142,32 @@ class _GatewayPageState extends State<GatewayPage> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _restoreTrip() async {
+    _tripOperationPending = true;
+    try {
+      final saved = await _locationUpload.restore();
+      if (!mounted || saved == null || saved.endPending) return;
+      _tripController.restore(saved.trip);
+      await _locationTracker.start();
+    } catch (_) {
+      if (mounted) setState(() => _status = 'Could not restore saved trip.');
+    } finally { _tripOperationPending = false; }
+  }
+
   void _onLocationUploadChanged() {
     if (mounted) setState(() {});
   }
 
   Future<void> _startTrip(TripConfiguration configuration) async {
-    if (_tripOperationPending) return;
+    if (_tripOperationPending || _locationUpload.endPending) return;
     if (configuration.validationError != null) { _tripController.start(configuration); return; }
     _tripOperationPending = true;
     try {
       if (!await _locationUpload.startCloudTrip(configuration) || !mounted) return;
       if (!_tripController.start(configuration)) return;
+      try { await _locationUpload.persistActiveTrip(_tripController.activeTrip!); } catch (_) {
+        if (mounted) setState(() => _status = 'Could not save trip on this phone. The trip may not recover after restart.');
+      }
       await _locationTracker.start();
     } finally { _tripOperationPending = false; }
   }
