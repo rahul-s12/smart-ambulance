@@ -32,8 +32,8 @@ An Android Flutter project is present. The first implemented screen is a BLE gat
 - decodes the simulated heart-rate, SpO2, and temperature observations for display.
 - includes foreground phone-GPS tracking, displaying latitude, longitude, accuracy, speed when available, and latest-fix time.
 - includes local trip setup for an ambulance ID and assigned hospital. The
-  selected hospital provides its preconfigured ambulance-entrance coordinates;
-  drivers do not enter coordinates.
+  demo destination is General Hospital Yelahanka, using an approximate hospital
+  location; its ambulance entrance must be verified before real-world use.
 - uploads GPS during an active trip to the cloud location endpoint and displays
   the server-calculated route distance, ETA, and arrival time when available.
 
@@ -60,3 +60,8 @@ be tested. Use HTTPS and remove `android:usesCleartextTraffic="true"` before a
 production build. GPS updates are sent only after a trip has started. The app
 keeps at most one request in flight and then sends the newest GPS fix, avoiding
 a backlog when the network is slow.
+
+During an active trip the latest unsent GPS fix is saved on the phone, retaining
+its capture time across an app restart. The app retries while open; newer fixes
+replace older pending ones. Ending the trip discards the pending location and
+stops GPS upload. This does not record a complete offline journey history.

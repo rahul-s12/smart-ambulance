@@ -26,7 +26,7 @@ void main() {
     expect(controller.isActive, isTrue);
     expect(
       controller.activeTrip!.configuration.hospitalName,
-      'City General Hospital',
+      'General Hospital Yelahanka (demo)',
     );
 
     controller.end();

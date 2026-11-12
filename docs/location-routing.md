@@ -2,7 +2,7 @@
 
 ## First milestone: phone location
 
-The Flutter gateway can collect foreground location from the ambulance phone independently of BLE telemetry. Before a trip, the operator enters an ambulance ID and selects its assigned hospital. The selected hospital supplies its preconfigured ambulance-entrance coordinates, so drivers never enter coordinates. The app validates this configuration locally. Starting a valid trip automatically starts tracking and requests Android location permission only then. Ending the trip stops tracking. The app reports disabled location services, denied permission, and missing GPS fixes to the operator.
+The Flutter gateway can collect foreground location from the ambulance phone independently of BLE telemetry. Before a trip, the operator enters an ambulance ID and selects its assigned hospital. The demo destination is General Hospital Yelahanka, using an approximate hospital location derived from the [published location code](https://www.practo.com/bangalore/hospital/general-hospital-yelahanka-yelahanka). Its ambulance entrance has not been verified and must be confirmed before real-world use. Starting a valid trip automatically starts tracking and requests Android location permission only then. Ending the trip stops tracking. The app reports disabled location services, denied permission, and missing GPS fixes to the operator.
 
 The phone screen displays these fields and, while an active trip is running,
 uploads them to the cloud location endpoint:
