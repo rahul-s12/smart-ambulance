@@ -1,0 +1,119 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:mqtt_client/mqtt_client.dart';
+import 'package:mqtt_client/mqtt_server_client.dart';
+
+import 'telemetry_queue.dart';
+
+/// Uses MQTT QoS 1 for transport and a separate cloud storage acknowledgement.
+class MqttObservationSender implements ObservationSender {
+  MqttObservationSender({required this.url, required this.username, required this.password, required this.gatewayId, MqttServerClient Function(String, String, int)? clientFactory}) : _clientFactory = clientFactory ?? MqttServerClient.withPort;
+  final String url, username, password, gatewayId;
+  final MqttServerClient Function(String, String, int) _clientFactory;
+  MqttServerClient? _client;
+  StreamSubscription<List<MqttReceivedMessage<MqttMessage>>>? _updates;
+  Completer<void>? _subscribed;
+  Completer<Map<String, dynamic>>? _ack;
+  String? _waitingId;
+  bool _closed = false;
+
+  String get _root => 'smart-ambulance/v1/gateways/$gatewayId';
+
+  Future<void> _connect() async {
+    if (_client?.connectionStatus?.state == MqttConnectionState.connected) return;
+    if (_client != null) await _disconnect();
+    if (_closed) throw StateError('MQTT sender is closed.');
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'mqtts' || uri.host.isEmpty || uri.userInfo.isNotEmpty || uri.path.isNotEmpty || uri.hasQuery || uri.hasFragment || username.isEmpty || password.isEmpty || !RegExp(r'^[A-Za-z0-9_-]{1,64}$').hasMatch(gatewayId)) {
+      throw StateError('Configure a secure MQTT URL, credentials and valid gateway ID.');
+    }
+    final random = Random.secure();
+    final clientId = 'sa_${List.generate(12, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
+    final client = _clientFactory(uri.host, clientId, uri.hasPort ? uri.port : 8883);
+    _client = client;
+    client.secure = true;
+    client.keepAlivePeriod = 30;
+    client.connectTimeoutPeriod = 10000;
+    client.setProtocolV311();
+    client.connectionMessage = MqttConnectMessage().withClientIdentifier(clientId).startClean();
+    client.onDisconnected = () {
+      final subscription = _subscribed;
+      if (subscription != null && !subscription.isCompleted) subscription.completeError(StateError('MQTT disconnected before subscription.'));
+      final pending = _ack;
+      if (pending != null && !pending.isCompleted) pending.completeError(StateError('MQTT disconnected before acknowledgement.'));
+    };
+    client.onSubscribed = (topic) {
+      if (topic == '$_root/acknowledgements' && _subscribed != null && !_subscribed!.isCompleted) _subscribed!.complete();
+    };
+    client.onSubscribeFail = (topic) {
+      if (topic == '$_root/acknowledgements' && _subscribed != null && !_subscribed!.isCompleted) _subscribed!.completeError(StateError('MQTT acknowledgement subscription rejected.'));
+    };
+    try {
+      await client.connect(username, password).timeout(const Duration(seconds: 15));
+      if (_closed || client.connectionStatus?.state != MqttConnectionState.connected) throw StateError('MQTT connection failed.');
+      _updates = client.updates!.listen(_onMessages);
+      _subscribed = Completer<void>();
+      final subscription = client.subscribe('$_root/acknowledgements', MqttQos.atLeastOnce);
+      if (subscription == null) throw StateError('Could not subscribe to MQTT acknowledgements.');
+      await _subscribed!.future.timeout(const Duration(seconds: 10));
+      _subscribed = null;
+    } catch (_) {
+      _subscribed = null;
+      await _disconnect();
+      rethrow;
+    }
+  }
+
+  void _onMessages(List<MqttReceivedMessage<MqttMessage>> messages) {
+    for (final message in messages) {
+      if (message.topic != '$_root/acknowledgements' || message.payload is! MqttPublishMessage) continue;
+      try {
+        final publish = message.payload as MqttPublishMessage;
+        if (publish.header?.retain == true) continue;
+        final decoded = jsonDecode(utf8.decode(publish.payload.message));
+        if (decoded is Map<String, dynamic> && decoded['readingId'] == _waitingId && _ack != null && !_ack!.isCompleted) _ack!.complete(decoded);
+      } catch (_) {
+        // Ignore malformed acknowledgements; the queued reading will be retried.
+      }
+    }
+  }
+
+  @override
+  Future<void> send(Map<String, Object?> observation) async {
+    if (_closed) throw StateError('MQTT sender is closed.');
+    await _connect();
+    final id = observation['readingId'];
+    if (id is! String || id.isEmpty) throw const FormatException('Missing reading ID.');
+    _waitingId = id;
+    _ack = Completer<Map<String, dynamic>>();
+    try {
+      final payload = MqttClientPayloadBuilder()..addUTF8String(jsonEncode(observation));
+      _client!.publishMessage('$_root/observations', MqttQos.atLeastOnce, payload.payload!);
+      final response = await _ack!.future.timeout(const Duration(seconds: 15));
+      if (response['status'] == 'rejected') throw TelemetryRejectedException('Cloud rejected the reading.');
+      if (response['status'] != 'accepted' || response['durable'] != true || response['readingId'] != id) throw StateError('Cloud did not confirm durable storage.');
+    } on TelemetryRejectedException {
+      rethrow;
+    } catch (_) {
+      await _disconnect();
+      rethrow;
+    } finally {
+      _ack = null;
+      _waitingId = null;
+    }
+  }
+
+  Future<void> _disconnect() async {
+    await _updates?.cancel();
+    _updates = null;
+    final client = _client;
+    _client = null;
+    client?.onDisconnected = null;
+    client?.disconnect();
+  }
+
+  @override
+  void close() { _closed = true; unawaited(_disconnect()); }
+}

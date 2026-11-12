@@ -19,6 +19,8 @@ class Sender implements ObservationSender {
   bool offline = false;
   final received = <Map<String, Object?>>[];
   @override
+  void close() {}
+  @override
   Future<void> send(Map<String, Object?> observation) async {
     if (offline) throw Exception('offline');
     received.add(observation);
