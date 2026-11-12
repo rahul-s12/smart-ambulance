@@ -10,6 +10,7 @@ import 'gateway_view.dart';
 import 'location/location_tracker.dart';
 import 'location/location_upload.dart';
 import 'trip/trip_controller.dart';
+import 'telemetry/telemetry_queue.dart';
 
 final _healthService = Guid('1840');
 final _liveObservations = Guid('2B8B');
@@ -45,6 +46,13 @@ class _GatewayPageState extends State<GatewayPage> {
   final _events = <String>[];
   final _locationTracker = LocationTracker();
   final _tripController = TripController();
+  final _telemetryQueue = TelemetryQueue(
+    SqliteObservationStore(),
+    CloudObservationSender(
+      baseUrl: const String.fromEnvironment('CLOUD_API_BASE_URL'),
+      token: const String.fromEnvironment('TELEMETRY_INGEST_TOKEN'),
+    ),
+  );
   final _locationUpload = LocationUploadController(
     CloudLocationApi(
       baseUrl: const String.fromEnvironment('CLOUD_API_BASE_URL'),
@@ -78,6 +86,8 @@ class _GatewayPageState extends State<GatewayPage> {
     _locationTracker.addListener(_onLocationChanged);
     _tripController.addListener(_onTripChanged);
     _locationUpload.addListener(_onLocationUploadChanged);
+    _telemetryQueue.addListener(_onTelemetryQueueChanged);
+    unawaited(_telemetryQueue.initialize());
     unawaited(_restoreTrip());
     _scanSubscription = FlutterBluePlus.scanResults.listen((results) {
       if (!mounted) return;
@@ -99,6 +109,9 @@ class _GatewayPageState extends State<GatewayPage> {
       ..dispose();
     _locationUpload
       ..removeListener(_onLocationUploadChanged)
+      ..dispose();
+    _telemetryQueue
+      ..removeListener(_onTelemetryQueueChanged)
       ..dispose();
     _controlFeedbackTimer?.cancel();
     _scanSubscription?.cancel();
@@ -157,6 +170,8 @@ class _GatewayPageState extends State<GatewayPage> {
   void _onLocationUploadChanged() {
     if (mounted) setState(() {});
   }
+
+  void _onTelemetryQueueChanged() { if (mounted) setState(() {}); }
 
   Future<void> _startTrip(TripConfiguration configuration) async {
     if (_tripOperationPending || _locationUpload.endPending) return;
@@ -449,6 +464,19 @@ class _GatewayPageState extends State<GatewayPage> {
     final mantissa = _int24(frame, 12);
     final exponent = frame[15] > 127 ? frame[15] - 256 : frame[15];
     final value = mantissa * math.pow(10, exponent);
+    final metric = switch (code) {
+      _heartRateCode => ('heartRateBpm', 'bpm'),
+      _spo2Code => ('spo2Percent', 'percent'),
+      _temperatureCode => ('temperatureC', 'celsius'),
+      _ => null,
+    };
+    if (metric == null || !value.isFinite) return;
+    final trip = _tripController.activeTrip;
+    final tripId = _locationUpload.activeTripId;
+    final deviceId = _device?.remoteId.str;
+    if (trip != null && tripId != null && deviceId != null) {
+      _telemetryQueue.record(ambulanceId: trip.configuration.ambulanceId, tripId: tripId, deviceId: deviceId, metric: metric.$1, value: value.toDouble(), unit: metric.$2, observedAt: DateTime.now());
+    }
     setState(() {
       if (code == _heartRateCode) {
         _heartRate = value.round();
@@ -513,6 +541,7 @@ class _GatewayPageState extends State<GatewayPage> {
     locationTracking: _locationTracker.isTracking,
     locationUploadStatus: _locationUpload.status,
     locationUploading: _locationUpload.isUploading,
+    telemetryUploadStatus: _telemetryQueue.status,
     routeEstimate: _locationUpload.route,
     events: _events,
     devices: [

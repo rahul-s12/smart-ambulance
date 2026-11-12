@@ -65,3 +65,24 @@ During an active trip the latest unsent GPS fix is saved on the phone, retaining
 its capture time across an app restart. The app retries while open; newer fixes
 replace older pending ones. Ending the trip discards the pending location and
 stops GPS upload. This does not record a complete offline journey history.
+
+## BLE telemetry upload
+
+The phone queues individual BLE observations in SQLite and removes them only
+after the cloud returns a matching durable acknowledgement. Pending observations
+survive app restarts and continue retrying while the app is open, including
+after the trip ends. Observations are queued only when a trip is active and the
+ESP32 is connected. Current ESP32 vitals are simulated and are labelled as such.
+
+For local testing, enable `TELEMETRY_INGEST_TOKEN` in the cloud `.env`, then run:
+
+```powershell
+flutter run --dart-define=CLOUD_API_BASE_URL=http://10.0.2.2:3000 --dart-define=TELEMETRY_INGEST_TOKEN=your-test-token
+```
+
+Use the computer's LAN IP in place of `10.0.2.2` on a physical phone. The
+build-time shared token and local HTTP setup are for development only: the
+token can be extracted from the app and traffic is unencrypted. Production
+requires HTTPS and proper device-specific authentication. The dashboard does
+not yet display these observations; they are stored in MongoDB's
+`device_observations` collection.
