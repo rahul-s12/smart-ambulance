@@ -13,15 +13,20 @@ class MqttObservationSender implements ObservationSender {
   final String url, username, password, gatewayId;
   final MqttServerClient Function(String, String, int) _clientFactory;
   MqttServerClient? _client;
+  Future<void>? _connecting;
   StreamSubscription<List<MqttReceivedMessage<MqttMessage>>>? _updates;
   Completer<void>? _subscribed;
-  Completer<Map<String, dynamic>>? _ack;
-  String? _waitingId;
+  final _acks = <String, Completer<Map<String, dynamic>>>{};
   bool _closed = false;
 
   String get _root => 'smart-ambulance/v1/gateways/$gatewayId';
 
-  Future<void> _connect() async {
+  Future<void> _connect() {
+    if (_client?.connectionStatus?.state == MqttConnectionState.connected && _connecting == null) return Future.value();
+    return _connecting ??= _open().whenComplete(() => _connecting = null);
+  }
+
+  Future<void> _open() async {
     if (_client?.connectionStatus?.state == MqttConnectionState.connected) return;
     if (_client != null) await _disconnect();
     if (_closed) throw StateError('MQTT sender is closed.');
@@ -41,8 +46,9 @@ class MqttObservationSender implements ObservationSender {
     client.onDisconnected = () {
       final subscription = _subscribed;
       if (subscription != null && !subscription.isCompleted) subscription.completeError(StateError('MQTT disconnected before subscription.'));
-      final pending = _ack;
-      if (pending != null && !pending.isCompleted) pending.completeError(StateError('MQTT disconnected before acknowledgement.'));
+      for (final pending in _acks.values) {
+        if (!pending.isCompleted) pending.completeError(StateError('MQTT disconnected before acknowledgement.'));
+      }
     };
     client.onSubscribed = (topic) {
       if (topic == '$_root/acknowledgements' && _subscribed != null && !_subscribed!.isCompleted) _subscribed!.complete();
@@ -73,7 +79,10 @@ class MqttObservationSender implements ObservationSender {
         final publish = message.payload as MqttPublishMessage;
         if (publish.header?.retain == true) continue;
         final decoded = jsonDecode(utf8.decode(publish.payload.message));
-        if (decoded is Map<String, dynamic> && decoded['readingId'] == _waitingId && _ack != null && !_ack!.isCompleted) _ack!.complete(decoded);
+        if (decoded is Map<String, dynamic>) {
+          final pending = _acks[decoded['readingId']];
+          if (pending != null && !pending.isCompleted) pending.complete(decoded);
+        }
       } catch (_) {
         // Ignore malformed acknowledgements; the queued reading will be retried.
       }
@@ -86,13 +95,14 @@ class MqttObservationSender implements ObservationSender {
     await _connect();
     final id = observation['readingId'];
     if (id is! String || id.isEmpty) throw const FormatException('Missing reading ID.');
-    _waitingId = id;
-    _ack = Completer<Map<String, dynamic>>();
+    if (_acks.containsKey(id)) throw StateError('Reading is already awaiting acknowledgement.');
+    final ack = Completer<Map<String, dynamic>>();
+    _acks[id] = ack;
     try {
       final payload = MqttClientPayloadBuilder()..addUTF8String(jsonEncode(observation));
       _client!.publishMessage('$_root/observations', MqttQos.atLeastOnce, payload.payload!);
-      final response = await _ack!.future.timeout(const Duration(seconds: 15));
-      if (response['status'] == 'rejected') throw TelemetryRejectedException('Cloud rejected the reading.');
+      final response = await ack.future.timeout(const Duration(seconds: 15));
+      if (response['status'] == 'rejected') throw TelemetryRejectedException(response['error'] is String ? response['error'] as String : 'Cloud rejected the reading.');
       if (response['status'] != 'accepted' || response['durable'] != true || response['readingId'] != id) throw StateError('Cloud did not confirm durable storage.');
     } on TelemetryRejectedException {
       rethrow;
@@ -100,8 +110,7 @@ class MqttObservationSender implements ObservationSender {
       await _disconnect();
       rethrow;
     } finally {
-      _ack = null;
-      _waitingId = null;
+      _acks.remove(id);
     }
   }
 

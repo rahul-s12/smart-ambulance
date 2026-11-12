@@ -100,4 +100,24 @@ void main() {
     await first.messages.close();
     await second.messages.close();
   });
+
+  test('matches out-of-order acknowledgements for concurrent observations', () async {
+    final client = FakeMqttClient();
+    var connections = 0;
+    final sender = MqttObservationSender(url: 'mqtts://example.com', username: 'user', password: 'secret', gatewayId: 'phone-1', clientFactory: (_, _, _) { connections++; return client; });
+    var firstDone = false;
+    var secondDone = false;
+    final first = sender.send({'readingId': 'first'}).then((_) => firstDone = true);
+    final second = sender.send({'readingId': 'second'}).then((_) => secondDone = true);
+    await Future<void>.delayed(Duration.zero);
+    expect(connections, 1);
+    client.ack({'readingId': 'second', 'status': 'accepted', 'durable': true});
+    await second;
+    expect(secondDone, isTrue);
+    expect(firstDone, isFalse);
+    client.ack({'readingId': 'first', 'status': 'accepted', 'durable': true});
+    await first;
+    sender.close();
+    await client.messages.close();
+  });
 }
