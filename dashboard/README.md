@@ -23,8 +23,8 @@ The dashboard proxies requests to `http://localhost:3000`, so the browser only c
 
 ## Current dashboard behavior
 
-- Displays MongoDB-backed simulated readings and live server-sent updates.
-- Shows heart rate, SpO₂, temperature, reading history, and a trend chart.
+- Displays ESP32-origin observations for the selected active trip, using cloud history and live server-sent updates. The current ESP32 firmware produces simulated observations, which are labelled as such.
+- Shows heart rate, SpO₂ and temperature independently with their own observation age and source, plus a recent-observation table and trend chart. Older replayed observations do not replace newer values.
 - Shows the selected ambulance's last GPS coordinates, accuracy, destination, route distance and ETA when available, with the age of the fix and route. Data older than two minutes is labelled stale.
 - Enter an ambulance ID using **Other ID** when it does not appear in the simulated telemetry list. Live updates arrive over the existing stream, with a 30-second refresh as a fallback.
 - Makes unavailable location, ETA, alerts, and ML results explicit. It does not create placeholder clinical values.
@@ -32,4 +32,4 @@ The dashboard proxies requests to `http://localhost:3000`, so the browser only c
 
 No third-party dependencies are required.
 
-The cloud service must include trip lifecycle endpoints and stream events from the `cloud` branch, and the app must use the corresponding trip integration from the `app` branch. The dashboard clears location and ETA when it receives a trip-ended event. It only displays location updates belonging to the current active trip. If a stream event is missed, the next refresh reconciles the current state.
+The cloud service must include the device-observation and trip lifecycle endpoints and stream events from the `cloud` branch, and the app must use the corresponding integrations from the `app` branch. The dashboard clears vitals, location and ETA when it receives a trip-ended event. It only displays updates belonging to the current active trip. If a stream event is missed, the next refresh reconciles the current state. Telemetry labels rely on the device gateway's reported metadata; they are not independently verified.
