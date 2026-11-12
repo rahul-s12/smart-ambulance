@@ -32,4 +32,4 @@ The dashboard proxies requests to `http://localhost:3000`, so the browser only c
 
 No third-party dependencies are required.
 
-The cloud service must include the location endpoint and location stream from the `cloud` branch. Location and ETA are last reported values; ending a trip does not currently notify the server, so check their age before relying on them.
+The cloud service must include trip lifecycle endpoints and stream events from the `cloud` branch, and the app must use the corresponding trip integration from the `app` branch. The dashboard clears location and ETA when it receives a trip-ended event. It only displays location updates belonging to the current active trip. If a stream event is missed, the next refresh reconciles the current state.
