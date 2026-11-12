@@ -1,0 +1,66 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:smart_ambulance_app/telemetry/telemetry_queue.dart';
+
+class MemoryStore implements ObservationStore {
+  final items = <Map<String, Object?>>[];
+  @override
+  Future<void> add(Map<String, Object?> observation) async => items.add(observation);
+  @override
+  Future<Map<String, Object?>?> first() async => items.isEmpty ? null : items.first;
+  @override
+  Future<void> remove(String id) async => items.removeWhere((item) => item['readingId'] == id);
+  @override
+  Future<int> count() async => items.length;
+}
+
+class Sender implements ObservationSender {
+  bool offline = false;
+  final received = <Map<String, Object?>>[];
+  @override
+  Future<void> send(Map<String, Object?> observation) async {
+    if (offline) throw Exception('offline');
+    received.add(observation);
+  }
+}
+
+void main() {
+  test('cloud sender requires matching durable acknowledgement', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var calls = 0;
+    server.listen((request) async {
+      expect(request.headers.value(HttpHeaders.authorizationHeader), 'Bearer test-token');
+      final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(jsonEncode({'accepted': true, 'durable': calls++ > 0, 'readingId': body['readingId']}));
+      await request.response.close();
+    });
+    final sender = CloudObservationSender(baseUrl: 'http://127.0.0.1:${server.port}', token: 'test-token');
+    final reading = <String, Object?>{'readingId': 'abc'};
+    await expectLater(sender.send(reading), throwsFormatException);
+    await sender.send(reading);
+    await server.close(force: true);
+  });
+
+  test('offline observation survives queue restart and keeps its original identity', () async {
+    final store = MemoryStore();
+    final sender = Sender()..offline = true;
+    final queue = TelemetryQueue(store, sender);
+    await queue.initialize();
+    queue.record(ambulanceId: 'AMB-1', tripId: 'trip-1', deviceId: 'device-1', metric: 'heartRateBpm', value: 78, unit: 'bpm', observedAt: DateTime.utc(2026, 11, 12));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(store.items, hasLength(1));
+    final original = Map<String, Object?>.from(store.items.single);
+    expect((original['source'] as Map)['simulated'], isTrue);
+    queue.dispose();
+
+    sender.offline = false;
+    final restarted = TelemetryQueue(store, sender);
+    await restarted.initialize();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(sender.received.single, original);
+    expect(store.items, isEmpty);
+    restarted.dispose();
+  });
+}

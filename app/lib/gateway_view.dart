@@ -108,6 +108,7 @@ class GatewayView extends StatelessWidget {
     required this.locationUploadStatus,
     required this.locationUploading,
     this.routeEstimate,
+    this.telemetryUploadStatus = 'Telemetry upload unavailable.',
   });
   final String status;
   final bool connected,
@@ -126,6 +127,7 @@ class GatewayView extends StatelessWidget {
   final String locationUploadStatus;
   final bool locationUploading;
   final RouteEstimate? routeEstimate;
+  final String telemetryUploadStatus;
   final List<GatewayDevice> devices;
   final List<String> events;
   final VoidCallback onScan, onStart, onStop, onDisconnect;
@@ -212,6 +214,8 @@ class GatewayView extends StatelessWidget {
                           : _connection(context),
                     ),
                   const SizedBox(height: 24),
+                  Text(telemetryUploadStatus, style: const TextStyle(color: _muted, fontSize: 12)),
+                  const SizedBox(height: 12),
                   TripPanel(
                     activeTrip: activeTrip,
                     status: tripStatus,

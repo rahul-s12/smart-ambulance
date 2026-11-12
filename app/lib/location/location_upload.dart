@@ -170,6 +170,7 @@ class LocationUploadController extends ChangeNotifier {
 
   bool get isUploading => _uploading;
   bool get endPending => _endPending;
+  String? get activeTripId => _endPending || _closing ? null : _tripId;
 
   Future<SavedTrip?> restore() async {
     final saved = await _store.load();
