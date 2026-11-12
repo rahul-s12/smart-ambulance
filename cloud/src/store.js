@@ -14,10 +14,13 @@ export class MongoTelemetryStore {
     this.readings = this.client.db(this.databaseName).collection('telemetry_readings');
     this.locations = this.client.db(this.databaseName).collection('ambulance_locations');
     this.trips = this.client.db(this.databaseName).collection('ambulance_trip_state');
+    this.deviceObservations = this.client.db(this.databaseName).collection('device_observations');
     await this.readings.createIndex({ readingId: 1 }, { unique: true });
     await this.readings.createIndex({ ambulanceId: 1, observedAt: -1 });
     await this.locations.createIndex({ ambulanceId: 1, capturedAt: -1 });
     await this.trips.createIndex({ ambulanceId: 1 }, { unique: true });
+    await this.deviceObservations.createIndex({ readingId: 1 }, { unique: true });
+    await this.deviceObservations.createIndex({ ambulanceId: 1, observedAt: -1 });
   }
 
   async close() { await this.client.close(); }
@@ -30,6 +33,14 @@ export class MongoTelemetryStore {
   async tripState(ambulanceId) { return this.trips.findOne({ ambulanceId }, { projection: { _id: 0 } }); }
   async startTrip(trip) { await this.trips.replaceOne({ ambulanceId: trip.ambulanceId }, trip, { upsert: true }); return trip; }
   async endTrip(ambulanceId, tripId, endedAt) { return this.trips.findOneAndUpdate({ ambulanceId, tripId, status: 'active' }, { $set: { status: 'ended', endedAt } }, { returnDocument: 'after', projection: { _id: 0 } }); }
+  async saveDeviceObservation(observation) {
+    try { await this.deviceObservations.insertOne({ ...observation, receivedAt: new Date().toISOString() }); return 'created'; }
+    catch (error) {
+      if (error?.code !== 11000) throw error;
+      const existing = await this.deviceObservations.findOne({ readingId: observation.readingId });
+      return existing?.fingerprint === observation.fingerprint ? 'duplicate' : 'conflict';
+    }
+  }
 }
 
 export class InMemoryTelemetryStore {
@@ -135,6 +146,11 @@ export class ResilientTelemetryStore {
   }
 
   async tripState(ambulanceId) { return this.primaryAvailable ? this.primary.tripState(ambulanceId) : this.fallback.tripState(ambulanceId); }
+  async saveDeviceObservation(observation) {
+    if (!this.primaryAvailable) throw new Error('Durable telemetry storage unavailable');
+    try { return await this.primary.saveDeviceObservation(observation); }
+    catch (error) { this.primaryAvailable = false; this.reportPrimaryError(error); throw error; }
+  }
   async startTrip(trip) {
     await this.fallback.startTrip(trip);
     if (this.primaryAvailable) try { await this.primary.startTrip(trip); } catch (error) { this.primaryAvailable = false; this.reportPrimaryError(error); }
