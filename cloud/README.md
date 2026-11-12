@@ -1,6 +1,6 @@
 # Cloud Processing
 
-This is the local MongoDB-backed backend for the hospital dashboard. It generates one clearly labelled simulated sensor reading per second and can also receive live GPS updates from the Flutter application. GPS locations are stored separately from test telemetry and can include an OSRM driving-route ETA to the ambulance's assigned hospital.
+This is the MongoDB-backed backend for the hospital dashboard. It receives individual ESP32 BLE observations through the phone and receives GPS locations with optional OSRM ETA. The cloud no longer generates simulated vitals. The current ESP32 firmware itself generates simulated vitals, which remain labelled accordingly.
 
 ## Responsibilities
 
@@ -20,7 +20,7 @@ Training and evaluation code may be placed in this existing folder when that wor
 2. Copy `.env.example` to `.env` and add your own `MONGODB_URI`.
 3. Run `npm start`.
 
-The service starts at `http://localhost:3000` unless `PORT` is changed. It generates telemetry immediately. If Atlas is unavailable, it runs in `memory-fallback` mode and retries MongoDB every 15 seconds. The `/health` response reports `storage: "memory-fallback"` until MongoDB reconnects; this mode is for local dashboard testing only and is not durable.
+The service starts at `http://localhost:3000` unless `PORT` is changed. If Atlas is unavailable, it runs in `memory-fallback` mode and retries MongoDB every 15 seconds. The `/health` response reports `storage: "memory-fallback"`; GPS/trip fallback is not durable and device observations cannot be accepted or read until MongoDB reconnects.
 
 If Node reports `querySrv ECONNREFUSED` while using a `mongodb+srv://` URI, set `MONGODB_DNS_SERVER=1.1.1.1` in `.env`. This bypasses a local DNS resolver that rejects the Atlas SRV lookup; it does not route database traffic through Cloudflare.
 
@@ -30,13 +30,12 @@ The backend defaults to IPv4 (`MONGODB_IP_FAMILY=4`) because recent Node release
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /health` | Confirms the backend and generator status. |
-| `GET /api/ambulances` | Lists ambulances with their latest reading time. |
-| `GET /api/ambulances/SIM-AMB-001/latest` | Returns the newest simulated reading. |
-| `GET /api/ambulances/SIM-AMB-001/readings?limit=30` | Returns recent simulated readings. |
-| `GET /api/stream` | Server-sent event stream for dashboard live updates. |
+| `GET /health` | Reports backend and storage status. |
+| `GET /api/ambulances` | Lists ambulances with a trip record and their trip status. |
+| `GET /api/ambulances/{id}/observations?limit=30` | Returns recent ESP32 observations for the active trip, newest observed time first. Returns an empty list if no trip is active. |
+| `GET /api/stream` | Server-sent `device-observation`, `location`, and `trip` events. |
 
-`POST /api/telemetry` validates the simulated sensor-reading shape. The current test backend accepts only readings with `source.type: "simulation"` to prevent the dashboard from mistaking a test feed for real data.
+The former `/api/telemetry`, `/latest`, and `/readings` simulator endpoints have been retired. Old `telemetry_readings` data is left in MongoDB but is not exposed as device observations.
 
 ## BLE device observation ingestion
 
@@ -61,7 +60,7 @@ Send one JSON record per BLE observation, using a stable `readingId` on retries:
 
 Supported metric/unit pairs are `heartRateBpm`/`bpm`, `spo2Percent`/`percent`, and `temperatureC`/`celsius`. `observedAt` is the phone's UTC reception time, not the ESP32 uptime; `tripId` and `deviceId` are supplied by the gateway and are not verified against an authoritative registry. The current ESP32 firmware generates simulated values, so its gateway must set `simulated: true`. This flag is provided by the client and is not independently verified.
 
-`201` confirms MongoDB stored a new observation. Repeating the same ID and data returns `200` with `duplicate: true`; reusing an ID with different content returns `409`. A `503` means no durable acknowledgement was issued and the client must retain and retry the observation. This endpoint never accepts into the memory fallback. Existing simulator telemetry and dashboard endpoints remain separate; the phone uploader and dashboard display are not yet connected to this contract.
+`201` confirms MongoDB stored a new observation. Repeating the same ID and data returns `200` with `duplicate: true`; reusing an ID with different content returns `409`. A `503` means no durable acknowledgement was issued and the client must retain and retry the observation. This endpoint never accepts into the memory fallback. Only newly accepted observations belonging to the current active trip generate `device-observation` events. Dashboard clients must also check the event's trip ID and timestamp; a delayed offline replay may be older than an already displayed reading.
 
 ## Mobile location and ETA
 
@@ -101,4 +100,4 @@ Document required configuration names when implemented. Keep actual credentials,
 
 ## Current state
 
-MongoDB is the selected storage for device observations. MQTT, CoAP, the phone telemetry uploader, alerts, and ML remain future work.
+MongoDB is the selected storage for device observations. MQTT, CoAP, dashboard integration for the device observation API, alerts, and ML remain future work.

@@ -2,39 +2,35 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { once } from 'node:events';
 import { InMemoryTelemetryStore } from '../src/store.js';
-import { TelemetrySimulator, createSimulatedReading } from '../src/telemetry.js';
 import { createApi } from '../src/server.js';
 
-test('API stores and returns simulated telemetry', async (t) => {
+test('cloud simulator endpoints no longer provide generated readings', async (t) => {
   const store = new InMemoryTelemetryStore();
-  const simulator = new TelemetrySimulator({ ambulanceId: 'SIM-AMB-001', intervalMs: 1000, publish: async () => {} });
-  const { server, publish } = createApi({ store, simulator });
+  const { server } = createApi({ store });
   server.listen(0);
   await once(server, 'listening');
   t.after(() => server.close());
   const address = server.address();
   const base = `http://127.0.0.1:${address.port}`;
-  await publish(createSimulatedReading({ ambulanceId: 'SIM-AMB-001' }));
   const health = await (await fetch(`${base}/health`)).json();
   assert.equal(health.status, 'ok');
   assert.equal(health.storage, 'mongodb');
-  const latest = await (await fetch(`${base}/api/ambulances/SIM-AMB-001/latest`)).json();
-  assert.equal(latest.simulated, true);
-  assert.equal(latest.reading.ambulanceId, 'SIM-AMB-001');
+  const units = await (await fetch(`${base}/api/ambulances`)).json();
+  assert.deepEqual(units.ambulances, []);
+  assert.equal((await fetch(`${base}/api/ambulances/SIM-AMB-001/latest`)).status, 404);
   const rejected = await fetch(`${base}/api/telemetry`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-  assert.equal(rejected.status, 422);
+  assert.equal(rejected.status, 404);
 });
 
 test('API stores phone GPS updates and returns an OSRM ETA', async (t) => {
   const store = new InMemoryTelemetryStore();
-  const simulator = new TelemetrySimulator({ ambulanceId: 'SIM-AMB-001', intervalMs: 1000, publish: async () => {} });
   const routeService = {
     enabled: true,
     async route() {
       return { provider: 'osrm', distanceMeters: 4200, durationSeconds: 600, eta: '2026-11-03T10:10:00.000Z', routedAt: '2026-11-03T10:00:00.000Z' };
     },
   };
-  const { server } = createApi({ store, simulator, routeService });
+  const { server } = createApi({ store, routeService });
   server.listen(0);
   await once(server, 'listening');
   t.after(() => server.close());
@@ -74,8 +70,7 @@ test('API stores phone GPS updates and returns an OSRM ETA', async (t) => {
 
 test('API rejects incomplete GPS updates', async (t) => {
   const store = new InMemoryTelemetryStore();
-  const simulator = new TelemetrySimulator({ ambulanceId: 'SIM-AMB-001', intervalMs: 1000, publish: async () => {} });
-  const { server } = createApi({ store, simulator });
+  const { server } = createApi({ store });
   server.listen(0);
   await once(server, 'listening');
   t.after(() => server.close());

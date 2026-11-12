@@ -26,7 +26,7 @@ export class MongoTelemetryStore {
   async close() { await this.client.close(); }
   async save(reading) { await this.readings.insertOne(reading); return reading; }
   async latest(ambulanceId) { return this.readings.findOne({ ambulanceId }, { sort: { observedAt: -1 }, projection: { _id: 0 } }); }
-  async listAmbulances() { return this.readings.aggregate([{ $sort: { observedAt: -1 } }, { $group: { _id: '$ambulanceId', latestObservedAt: { $first: '$observedAt' } } }, { $project: { _id: 0, ambulanceId: '$_id', latestObservedAt: 1 } }]).toArray(); }
+  async listAmbulances() { return this.trips.find({}, { projection: { _id: 0, ambulanceId: 1, status: 1 } }).sort({ ambulanceId: 1 }).toArray(); }
   async history(ambulanceId, limit) { return this.readings.find({ ambulanceId }, { projection: { _id: 0 } }).sort({ observedAt: -1 }).limit(limit).toArray(); }
   async saveLocation(location) { await this.locations.insertOne(location); return location; }
   async latestLocation(ambulanceId, tripId) { return this.locations.findOne({ ambulanceId, ...(tripId ? { tripId } : {}) }, { sort: { capturedAt: -1 }, projection: { _id: 0 } }); }
@@ -41,6 +41,7 @@ export class MongoTelemetryStore {
       return existing?.fingerprint === observation.fingerprint ? 'duplicate' : 'conflict';
     }
   }
+  async deviceHistory(ambulanceId, tripId, limit) { return this.deviceObservations.find({ ambulanceId, tripId }, { projection: { _id: 0, fingerprint: 0 } }).sort({ observedAt: -1, readingId: -1 }).limit(limit).toArray(); }
 }
 
 export class InMemoryTelemetryStore {
@@ -49,10 +50,7 @@ export class InMemoryTelemetryStore {
   async close() {}
   async save(reading) { this.items.push(reading); return reading; }
   async latest(ambulanceId) { return this.items.filter((item) => item.ambulanceId === ambulanceId).at(-1) ?? null; }
-  async listAmbulances() {
-    return [...new Map(this.items.map((item) => [item.ambulanceId, item])).values()]
-      .map(({ ambulanceId, observedAt }) => ({ ambulanceId, latestObservedAt: observedAt }));
-  }
+  async listAmbulances() { return [...this.trips.values()].map(({ ambulanceId, status }) => ({ ambulanceId, status })); }
   async history(ambulanceId, limit) { return this.items.filter((item) => item.ambulanceId === ambulanceId).slice(-limit).reverse(); }
   async saveLocation(location) { this.locations.push(location); return location; }
   async latestLocation(ambulanceId, tripId) { return this.locations.filter((item) => item.ambulanceId === ambulanceId && (!tripId || item.tripId === tripId)).sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt))[0] ?? null; }
@@ -150,6 +148,10 @@ export class ResilientTelemetryStore {
     if (!this.primaryAvailable) throw new Error('Durable telemetry storage unavailable');
     try { return await this.primary.saveDeviceObservation(observation); }
     catch (error) { this.primaryAvailable = false; this.reportPrimaryError(error); throw error; }
+  }
+  async deviceHistory(ambulanceId, tripId, limit) {
+    if (!this.primaryAvailable) throw new Error('Durable telemetry storage unavailable');
+    return this.primary.deviceHistory(ambulanceId, tripId, limit);
   }
   async startTrip(trip) {
     await this.fallback.startTrip(trip);
