@@ -1,9 +1,10 @@
 import http from 'node:http';
 import { EventEmitter } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import { validateReading } from './telemetry.js';
 import { createLocationRecord, validateLocationUpdate } from './location.js';
 import { createRouteCache } from './routing.js';
+import { normalizeDeviceObservation, validateDeviceObservation } from './device-observation.js';
 
 const json = (response, status, body) => {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -16,7 +17,7 @@ const readJson = async (request) => {
   return JSON.parse(body || '{}');
 };
 
-export function createApi({ store, simulator, routeService }) {
+export function createApi({ store, simulator, routeService, telemetryToken }) {
   const events = new EventEmitter();
   const routes = createRouteCache({ routeService: routeService ?? { enabled: false } });
   events.setMaxListeners(0);
@@ -32,7 +33,7 @@ export function createApi({ store, simulator, routeService }) {
     const url = new URL(request.url, `http://${request.headers.host}`);
     response.setHeader('Access-Control-Allow-Origin', '*');
     response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    response.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    response.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     try {
       if (request.method === 'OPTIONS') {
         response.writeHead(204);
@@ -94,6 +95,23 @@ export function createApi({ store, simulator, routeService }) {
         if (errors.length) return json(response, 422, { errors });
         await publish(reading);
         return json(response, 201, { accepted: true, readingId: reading.readingId });
+      }
+      if (request.method === 'POST' && url.pathname === '/api/device-observations') {
+        if (!telemetryToken) return json(response, 503, { error: 'Device ingestion is not configured.' });
+        const authorization = request.headers.authorization ?? '';
+        const provided = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+        const digest = (value) => createHash('sha256').update(value).digest();
+        if (!provided || !timingSafeEqual(digest(provided), digest(telemetryToken))) return json(response, 401, { error: 'Unauthorized' });
+        const body = await readJson(request);
+        const errors = validateDeviceObservation(body);
+        if (errors.length) return json(response, 422, { errors });
+        const observation = normalizeDeviceObservation(body);
+        let result;
+        try { result = await store.saveDeviceObservation(observation); }
+        catch (error) { console.warn(`Device observation storage unavailable: ${error.message}`); return json(response, 503, { error: 'Durable telemetry storage unavailable. Retry later.' }); }
+        if (result === 'conflict') return json(response, 409, { error: 'readingId was already used for different data.' });
+        if (result === 'created') events.emit('deviceObservation', observation);
+        return json(response, result === 'created' ? 201 : 200, { accepted: true, readingId: observation.readingId, duplicate: result === 'duplicate', durable: true });
       }
       if (request.method === 'POST' && locationMatch) {
         const ambulanceId = decodeURIComponent(locationMatch[1]);

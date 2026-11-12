@@ -19,6 +19,7 @@ const config = {
   ambulanceId: process.env.SIMULATOR_AMBULANCE_ID ?? 'SIM-AMB-001',
   ipFamily: Number(process.env.MONGODB_IP_FAMILY ?? 4),
   osrmBaseUrl: process.env.OSRM_BASE_URL,
+  telemetryToken: process.env.TELEMETRY_INGEST_TOKEN,
 };
 
 // Some Wi-Fi DNS resolvers reject SRV lookups used by mongodb+srv URIs.
@@ -34,7 +35,7 @@ const store = new ResilientTelemetryStore({
 await store.connect();
 const simulator = new TelemetrySimulator({ ambulanceId: config.ambulanceId, intervalMs: config.intervalMs, publish: async () => {} });
 const routeService = createOsrmRouteService({ baseUrl: config.osrmBaseUrl });
-const { server, publish } = createApi({ store, simulator, routeService });
+const { server, publish } = createApi({ store, simulator, routeService, telemetryToken: config.telemetryToken });
 simulator.publish = publish;
 await new Promise((resolve) => server.listen(config.port, resolve));
 simulator.start();

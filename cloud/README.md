@@ -38,6 +38,31 @@ The backend defaults to IPv4 (`MONGODB_IP_FAMILY=4`) because recent Node release
 
 `POST /api/telemetry` validates the simulated sensor-reading shape. The current test backend accepts only readings with `source.type: "simulation"` to prevent the dashboard from mistaking a test feed for real data.
 
+## BLE device observation ingestion
+
+The separate `POST /api/device-observations` endpoint is a foundation for the phone gateway. It is disabled unless `TELEMETRY_INGEST_TOKEN` is configured. Send the token in `Authorization: Bearer <token>`. Use a long, randomly generated secret and HTTPS in deployment; the single shared token is a development integration mechanism, not per-device identity or authorization. The existing GPS/trip and dashboard endpoints are not protected by this token.
+
+Send one JSON record per BLE observation, using a stable `readingId` on retries:
+
+```json
+{
+  "schemaVersion": 1,
+  "readingId": "unique-observation-id",
+  "ambulanceId": "AMB-001",
+  "tripId": "cloud-trip-id",
+  "deviceId": "device-identifier",
+  "observedAt": "2026-11-12T10:00:00.000Z",
+  "metric": "heartRateBpm",
+  "value": 78,
+  "unit": "bpm",
+  "source": { "type": "ble", "simulated": true }
+}
+```
+
+Supported metric/unit pairs are `heartRateBpm`/`bpm`, `spo2Percent`/`percent`, and `temperatureC`/`celsius`. `observedAt` is the phone's UTC reception time, not the ESP32 uptime; `tripId` and `deviceId` are supplied by the gateway and are not verified against an authoritative registry. The current ESP32 firmware generates simulated values, so its gateway must set `simulated: true`. This flag is provided by the client and is not independently verified.
+
+`201` confirms MongoDB stored a new observation. Repeating the same ID and data returns `200` with `duplicate: true`; reusing an ID with different content returns `409`. A `503` means no durable acknowledgement was issued and the client must retain and retry the observation. This endpoint never accepts into the memory fallback. Existing simulator telemetry and dashboard endpoints remain separate; the phone uploader and dashboard display are not yet connected to this contract.
+
 ## Mobile location and ETA
 
 The mobile app should send a GPS update while an active trip is running:
@@ -76,4 +101,4 @@ Document required configuration names when implemented. Keep actual credentials,
 
 ## Current state
 
-MongoDB is the selected test storage. MQTT, CoAP, authentication, the phone upload client, GPS, ETA, alerts, and ML remain outside this test backend.
+MongoDB is the selected storage for device observations. MQTT, CoAP, the phone telemetry uploader, alerts, and ML remain future work.
