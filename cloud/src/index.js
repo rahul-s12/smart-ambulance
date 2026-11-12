@@ -3,6 +3,7 @@ import { setServers } from 'node:dns';
 import { InMemoryTelemetryStore, MongoTelemetryStore, ResilientTelemetryStore } from './store.js';
 import { createApi } from './server.js';
 import { createOsrmRouteService } from './routing.js';
+import { createMqttIngestion } from './mqtt-ingestion.js';
 
 const required = (name) => {
   const value = process.env[name];
@@ -17,6 +18,10 @@ const config = {
   ipFamily: Number(process.env.MONGODB_IP_FAMILY ?? 4),
   osrmBaseUrl: process.env.OSRM_BASE_URL,
   telemetryToken: process.env.TELEMETRY_INGEST_TOKEN,
+  mqttUrl: process.env.MQTT_URL,
+  mqttUsername: process.env.MQTT_USERNAME,
+  mqttPassword: process.env.MQTT_PASSWORD,
+  mqttAllowInsecure: process.env.MQTT_ALLOW_INSECURE === 'true',
 };
 
 // Some Wi-Fi DNS resolvers reject SRV lookups used by mongodb+srv URIs.
@@ -31,12 +36,17 @@ const store = new ResilientTelemetryStore({
 });
 await store.connect();
 const routeService = createOsrmRouteService({ baseUrl: config.osrmBaseUrl });
-const { server } = createApi({ store, routeService, telemetryToken: config.telemetryToken });
+let mqttIngestion;
+const { server, ingestObservation } = createApi({ store, routeService, telemetryToken: config.telemetryToken, mqttStatus: () => ({ configured: Boolean(mqttIngestion), connected: mqttIngestion?.state.connected ?? false, subscribed: mqttIngestion?.state.subscribed ?? false }) });
+if (config.mqttUrl) {
+  mqttIngestion = createMqttIngestion({ url: config.mqttUrl, username: config.mqttUsername, password: config.mqttPassword, allowInsecure: config.mqttAllowInsecure, ingest: ingestObservation });
+}
 await new Promise((resolve) => server.listen(config.port, resolve));
 setInterval(() => { void store.reconnect(); }, 15000).unref();
 console.log(`Smart Ambulance backend running at http://localhost:${config.port} using ${store.storage}; OSRM routing is ${routeService.enabled ? 'enabled' : 'disabled'}.`);
 
 const stop = async () => {
+  if (mqttIngestion) await mqttIngestion.close();
   await new Promise((resolve) => server.close(resolve));
   await store.close();
 };

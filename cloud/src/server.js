@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import { createLocationRecord, validateLocationUpdate } from './location.js';
 import { createRouteCache } from './routing.js';
-import { normalizeDeviceObservation, validateDeviceObservation } from './device-observation.js';
+import { createObservationIngestion } from './ingestion.js';
 
 const json = (response, status, body) => {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -16,10 +16,11 @@ const readJson = async (request) => {
   return JSON.parse(body || '{}');
 };
 
-export function createApi({ store, routeService, telemetryToken }) {
+export function createApi({ store, routeService, telemetryToken, mqttStatus }) {
   const events = new EventEmitter();
   const routes = createRouteCache({ routeService: routeService ?? { enabled: false } });
   events.setMaxListeners(0);
+  const ingestObservation = createObservationIngestion({ store, onObservation: (observation) => events.emit('deviceObservation', observation) });
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, `http://${request.headers.host}`);
     response.setHeader('Access-Control-Allow-Origin', '*');
@@ -31,7 +32,7 @@ export function createApi({ store, routeService, telemetryToken }) {
         return response.end();
       }
       if (request.method === 'GET' && url.pathname === '/health') {
-        return json(response, 200, { status: 'ok', storage: store.storage ?? 'mongodb' });
+        return json(response, 200, { status: 'ok', storage: store.storage ?? 'mongodb', mqtt: mqttStatus ? mqttStatus() : { configured: false, connected: false, subscribed: false } });
       }
       if (request.method === 'GET' && url.pathname === '/api/ambulances') return json(response, 200, { ambulances: await store.listAmbulances() });
       const matches = url.pathname.match(/^\/api\/ambulances\/([^/]+)\/observations$/);
@@ -89,23 +90,8 @@ export function createApi({ store, routeService, telemetryToken }) {
         const digest = (value) => createHash('sha256').update(value).digest();
         if (!provided || !timingSafeEqual(digest(provided), digest(telemetryToken))) return json(response, 401, { error: 'Unauthorized' });
         const body = await readJson(request);
-        const errors = validateDeviceObservation(body);
-        if (errors.length) return json(response, 422, { errors });
-        const observation = normalizeDeviceObservation(body);
-        let result;
-        try { result = await store.saveDeviceObservation(observation); }
-        catch (error) { console.warn(`Device observation storage unavailable: ${error.message}`); return json(response, 503, { error: 'Durable telemetry storage unavailable. Retry later.' }); }
-        if (result === 'conflict') return json(response, 409, { error: 'readingId was already used for different data.' });
-        if (result === 'created') {
-          try {
-            const trip = await store.tripState(observation.ambulanceId);
-            if (trip?.status === 'active' && trip.tripId === observation.tripId) {
-              const { fingerprint, ...event } = observation;
-              events.emit('deviceObservation', { ...event, receivedAt: new Date().toISOString() });
-            }
-          } catch (error) { console.warn(`Could not publish observation event: ${error.message}`); }
-        }
-        return json(response, result === 'created' ? 201 : 200, { accepted: true, readingId: observation.readingId, duplicate: result === 'duplicate', durable: true });
+        const result = await ingestObservation(body);
+        return json(response, result.status, result.body);
       }
       if (request.method === 'POST' && locationMatch) {
         const ambulanceId = decodeURIComponent(locationMatch[1]);
@@ -136,5 +122,5 @@ export function createApi({ store, routeService, telemetryToken }) {
       return json(response, 500, { error: 'Internal server error' });
     }
   });
-  return { server };
+  return { server, ingestObservation };
 }
