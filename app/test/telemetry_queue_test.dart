@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_ambulance_app/telemetry/telemetry_queue.dart';
 
@@ -9,6 +10,8 @@ class MemoryStore implements ObservationStore {
   Future<void> add(Map<String, Object?> observation) async => items.add(observation);
   @override
   Future<Map<String, Object?>?> first() async => items.isEmpty ? null : items.first;
+  @override
+  Future<List<Map<String, Object?>>> batch(int limit) async => items.isEmpty ? [] : [items.first, ...items.skip(1).toList().reversed.take(limit - 1)];
   @override
   Future<void> remove(String id) async => items.removeWhere((item) => item['readingId'] == id);
   @override
@@ -25,6 +28,18 @@ class Sender implements ObservationSender {
     if (offline) throw Exception('offline');
     received.add(observation);
   }
+}
+
+class GatedSender implements ObservationSender {
+  final sent = <String>[];
+  final gate = Completer<void>();
+  @override
+  Future<void> send(Map<String, Object?> observation) async {
+    sent.add(observation['readingId'] as String);
+    await gate.future;
+  }
+  @override
+  void close() {}
 }
 
 void main() {
@@ -64,5 +79,20 @@ void main() {
     expect(sender.received.single, original);
     expect(store.items, isEmpty);
     restarted.dispose();
+  });
+
+  test('backlog sends six concurrently, prioritizing recent and oldest records', () async {
+    final store = MemoryStore();
+    for (var i = 0; i < 10; i++) { await store.add({'readingId': '$i'}); }
+    final sender = GatedSender();
+    final queue = TelemetryQueue(store, sender);
+    await queue.initialize();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(sender.sent, ['0', '9', '8', '7', '6', '5']);
+    expect(store.items, hasLength(10));
+    sender.gate.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(store.items, isEmpty);
+    queue.dispose();
   });
 }

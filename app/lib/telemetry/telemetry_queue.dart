@@ -15,6 +15,7 @@ class TelemetryRejectedException implements Exception {
 abstract interface class ObservationStore {
   Future<void> add(Map<String, Object?> observation);
   Future<Map<String, Object?>?> first();
+  Future<List<Map<String, Object?>>> batch(int limit);
   Future<void> remove(String id);
   Future<int> count();
 }
@@ -38,6 +39,14 @@ class SqliteObservationStore implements ObservationStore {
   Future<Map<String, Object?>?> first() async {
     final rows = await (await database).query('pending', orderBy: 'position ASC', limit: 1);
     return rows.isEmpty ? null : Map<String, Object?>.from(jsonDecode(rows.first['payload'] as String) as Map);
+  }
+  @override
+  Future<List<Map<String, Object?>>> batch(int limit) async {
+    final db = await database;
+    final oldest = await db.query('pending', orderBy: 'position ASC', limit: 1);
+    if (oldest.isEmpty) return [];
+    final newest = await db.query('pending', where: 'id != ?', whereArgs: [oldest.first['id']], orderBy: 'position DESC', limit: limit - 1);
+    return [...oldest, ...newest].map((row) => Map<String, Object?>.from(jsonDecode(row['payload'] as String) as Map)).toList();
   }
   @override
   Future<void> remove(String id) async { await (await database).delete('pending', where: 'id = ?', whereArgs: [id]); }
@@ -83,6 +92,7 @@ class TelemetryQueue extends ChangeNotifier {
   bool _draining = false, _disposed = false, _retryWaiting = false, _drainRequested = false, _blocked = false;
   Timer? _retry;
   int pending = 0;
+  String? _retryDetail;
   String status = 'Telemetry queue starting…';
 
   void _notify() { if (!_disposed) notifyListeners(); }
@@ -106,7 +116,7 @@ class TelemetryQueue extends ChangeNotifier {
     _writes = _writes.then((_) async {
       await _store.add(observation);
       pending = await _store.count();
-      if (!_blocked) status = '$pending telemetry readings pending.';
+      if (!_blocked) status = _retryWaiting ? 'Telemetry pending ($pending). ${_retryDetail ?? 'Connection unavailable.'} Retrying.' : '$pending telemetry readings pending.';
       _notify();
       if (!_disposed) unawaited(_drain());
     }).catchError((Object _) {
@@ -121,21 +131,34 @@ class TelemetryQueue extends ChangeNotifier {
     _draining = true;
     try {
       while (!_disposed) {
-        final item = await _store.first();
-        if (item == null) break;
-        await _sender.send(item);
-        await _store.remove(item['readingId'] as String);
+        final items = await _store.batch(6);
+        if (items.isEmpty) break;
+        final outcomes = await Future.wait(items.map((item) async {
+          try {
+            await _sender.send(item);
+            await _store.remove(item['readingId'] as String);
+            return null;
+          } catch (error) { return error; }
+        }));
         pending = await _store.count();
+        final failures = outcomes.whereType<Object>().toList();
+        if (failures.isNotEmpty) {
+          final rejected = failures.whereType<TelemetryRejectedException>();
+          if (rejected.isNotEmpty) throw rejected.first;
+          throw failures.first;
+        }
         status = pending == 0 ? 'Telemetry uploaded.' : '$pending telemetry readings pending.';
         _notify();
       }
-    } on TelemetryRejectedException {
+    } on TelemetryRejectedException catch (error) {
       _blocked = true;
-      status = 'Telemetry rejected; $pending readings retained. Check configuration or data.';
+      status = 'Telemetry rejected; $pending retained. ${error.message}';
       _notify();
-    } catch (_) {
+    } catch (error) {
       if (!_disposed) {
-        status = 'Telemetry upload pending ($pending). Check connection and credentials.';
+        final detail = error is TimeoutException ? 'No cloud acknowledgement.' : error is StateError ? error.message : 'Connection, broker or cloud storage unavailable.';
+        _retryDetail = detail;
+        status = 'Telemetry pending ($pending). $detail Retrying.';
         _notify();
         _retry?.cancel();
         _retryWaiting = true;
