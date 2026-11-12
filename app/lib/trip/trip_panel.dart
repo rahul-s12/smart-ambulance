@@ -107,7 +107,7 @@ class _TripPanelState extends State<TripPanel> {
       ),
       const SizedBox(height: 12),
       const Text(
-        'The hospital entrance is configured automatically for routing.',
+        'Demo destination: hospital location is approximate; ambulance entrance is not verified.',
         style: TextStyle(color: Color(0xff9caec5), fontSize: 12, height: 1.5),
       ),
       const SizedBox(height: 18),
@@ -159,7 +159,7 @@ class _TripPanelState extends State<TripPanel> {
         ),
         const SizedBox(height: 4),
         Text(
-          '${destination.ambulanceId.trim()} · Ambulance entrance configured',
+          '${destination.ambulanceId.trim()} · Demo routing destination',
           style: const TextStyle(color: Color(0xff9caec5), fontSize: 12),
         ),
         const SizedBox(height: 18),

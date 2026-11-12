@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-/// A hospital's preconfigured ambulance entrance.
+/// A hospital's preconfigured routing destination.
 ///
 /// These records deliberately hold the routing coordinates outside the driver
 /// form. The cloud assignment service will replace the local list later.
@@ -24,22 +24,12 @@ class HospitalDestination {
 /// rather than this catalog.
 const demoHospitalDestinations = <HospitalDestination>[
   HospitalDestination(
-    id: 'city-general',
-    name: 'City General Hospital',
-    latitude: 19.0760,
-    longitude: 72.8777,
-  ),
-  HospitalDestination(
-    id: 'central-medical',
-    name: 'Central Medical Centre',
-    latitude: 19.0896,
-    longitude: 72.8656,
-  ),
-  HospitalDestination(
-    id: 'riverside-trauma',
-    name: 'Riverside Trauma Centre',
-    latitude: 19.0618,
-    longitude: 72.8493,
+    id: 'general-hospital-yelahanka',
+    name: 'General Hospital Yelahanka (demo)',
+    // Approximate hospital location from the published plus code 3HXW+RG4.
+    // The ambulance entrance has not been verified; use for demonstration only.
+    latitude: 13.09951,
+    longitude: 77.59633,
   ),
 ];
 

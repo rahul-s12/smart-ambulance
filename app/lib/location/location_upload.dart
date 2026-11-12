@@ -121,7 +121,7 @@ class CloudLocationApi implements LocationApi {
       },
     }));
     final response = await request.close().timeout(const Duration(seconds: 10));
-    final body = await utf8.decoder.bind(response).join();
+    final body = await utf8.decoder.bind(response).join().timeout(const Duration(seconds: 10));
     final decoded = body.isEmpty ? <String, dynamic>{} : jsonDecode(body);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final errors = decoded is Map ? decoded['errors'] : null;
@@ -162,6 +162,8 @@ class LocationUploadController extends ChangeNotifier {
   bool _disposed = false;
   bool _endPending = false;
   Timer? _retryTimer;
+  Timer? _locationRetryTimer;
+  Future<void> _locationWrites = Future.value();
   String status = 'Start a trip to upload GPS location.';
   DateTime? lastUploadedAt;
   RouteEstimate? route;
@@ -174,7 +176,12 @@ class LocationUploadController extends ChangeNotifier {
     if (saved == null) return null;
     _trip = saved.trip; _tripId = saved.tripId; _endPending = saved.endPending;
     status = _endPending ? 'Trip ended locally. Waiting for cloud confirmation.' : 'Trip restored. Waiting for a GPS fix.';
-    if (_endPending) _scheduleRetry();
+    if (_endPending) {
+      _scheduleRetry();
+    } else {
+      _queuedLocation = await _store.loadLocation(saved.tripId);
+      if (_queuedLocation != null) _scheduleLocationRetry();
+    }
     notifyListeners();
     return saved;
   }
@@ -186,6 +193,19 @@ class LocationUploadController extends ChangeNotifier {
   void _scheduleRetry() {
     _retryTimer?.cancel();
     _retryTimer = Timer(const Duration(seconds: 15), () { if (!_disposed && _endPending) unawaited(endCloudTrip()); });
+  }
+
+  void _scheduleLocationRetry() {
+    _locationRetryTimer?.cancel();
+    _locationRetryTimer = Timer(const Duration(seconds: 15), () {
+      if (!_disposed && !_endPending && !_closing && !_uploading && _queuedLocation != null) _draining = _drain();
+    });
+  }
+
+  Future<void> _writeLocation(Future<void> Function() action) {
+    final write = _locationWrites.then((_) => action());
+    _locationWrites = write.catchError((Object _) {});
+    return write;
   }
 
   Future<bool> startCloudTrip(TripConfiguration configuration) async {
@@ -208,6 +228,7 @@ class LocationUploadController extends ChangeNotifier {
     if (_closing) return false;
     _closing = true;
     _queuedLocation = null;
+    _locationRetryTimer?.cancel();
     try { await _store.save(SavedTrip(trip, id, true)); } catch (_) {
       _closing = false;
       status = 'Could not save trip end on this phone. Try again.';
@@ -215,6 +236,9 @@ class LocationUploadController extends ChangeNotifier {
       return false;
     }
     _endPending = true;
+    try { await _writeLocation(_store.clearLocation); } catch (_) {
+      status = 'Trip ended locally. Could not clear the saved location.';
+    }
     status = 'Trip ended locally. Waiting for cloud confirmation.';
     notifyListeners();
     await _draining;
@@ -240,6 +264,7 @@ class LocationUploadController extends ChangeNotifier {
 
   void setTrip(ActiveTrip? trip) {
     if (trip == null && _endPending) { route = null; return; }
+    if (identical(trip, _trip)) return;
     _trip = trip;
     _queuedLocation = null;
     route = null;
@@ -251,31 +276,44 @@ class LocationUploadController extends ChangeNotifier {
 
   void submit(AmbulanceLocation location) {
     if (_trip == null || _tripId == null || _closing || _endPending) return;
+    if (_queuedLocation != null && location.capturedAt.isBefore(_queuedLocation!.capturedAt)) return;
     _queuedLocation = location;
+    final tripId = _tripId!;
+    unawaited(_writeLocation(() => _store.saveLocation(tripId, location)).catchError((Object _) {
+      if (!_disposed) { status = 'Could not save location on this phone; retrying.'; notifyListeners(); }
+    }));
     if (!_uploading) _draining = _drain();
   }
 
   Future<void> _drain() async {
     _uploading = true;
     notifyListeners();
-    while (_queuedLocation != null && _trip != null) {
+    while (!_disposed && _queuedLocation != null && _trip != null) {
       final location = _queuedLocation!;
       final trip = _trip!;
-      _queuedLocation = null;
+      final tripId = _tripId!;
       status = 'Uploading location…';
       notifyListeners();
       try {
-        final result = await _api.upload(location: location, trip: trip, tripId: _tripId!);
+        await _writeLocation(() => _store.saveLocation(tripId, location));
+        if (_disposed || _closing || _endPending || _trip != trip) break;
+        final result = await _api.upload(location: location, trip: trip, tripId: tripId);
         if (_trip != trip) continue;
+        if (identical(_queuedLocation, location)) {
+          await _writeLocation(_store.clearLocation);
+          if (identical(_queuedLocation, location)) _queuedLocation = null;
+        }
         route = result.route;
         lastUploadedAt = DateTime.now();
         status = result.route == null
             ? 'Location uploaded. Route ETA is unavailable.'
             : 'Location uploaded. Route ETA updated.';
       } catch (_) {
-        if (_trip == trip) {
-          status = 'Could not upload location. It will retry with the next GPS fix.';
+        if (!_disposed && _trip == trip && !_endPending && !_closing) {
+          status = 'Location upload pending. Retrying while the app is open.';
+          _scheduleLocationRetry();
         }
+        break;
       }
       if (!_disposed) notifyListeners();
     }
@@ -284,5 +322,5 @@ class LocationUploadController extends ChangeNotifier {
   }
 
   @override
-  void dispose() { _disposed = true; _retryTimer?.cancel(); super.dispose(); }
+  void dispose() { _disposed = true; _retryTimer?.cancel(); _locationRetryTimer?.cancel(); super.dispose(); }
 }
