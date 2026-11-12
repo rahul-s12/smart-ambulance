@@ -1,7 +1,6 @@
 import http from 'node:http';
 import { EventEmitter } from 'node:events';
 import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
-import { validateReading } from './telemetry.js';
 import { createLocationRecord, validateLocationUpdate } from './location.js';
 import { createRouteCache } from './routing.js';
 import { normalizeDeviceObservation, validateDeviceObservation } from './device-observation.js';
@@ -17,18 +16,10 @@ const readJson = async (request) => {
   return JSON.parse(body || '{}');
 };
 
-export function createApi({ store, simulator, routeService, telemetryToken }) {
+export function createApi({ store, routeService, telemetryToken }) {
   const events = new EventEmitter();
   const routes = createRouteCache({ routeService: routeService ?? { enabled: false } });
   events.setMaxListeners(0);
-  const publish = async (reading) => {
-    const errors = validateReading(reading);
-    if (errors.length) throw new Error(`Invalid generated telemetry: ${errors.join(' ')}`);
-    await store.save(reading);
-    events.emit('reading', reading);
-    return reading;
-  };
-
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, `http://${request.headers.host}`);
     response.setHeader('Access-Control-Allow-Origin', '*');
@@ -40,16 +31,18 @@ export function createApi({ store, simulator, routeService, telemetryToken }) {
         return response.end();
       }
       if (request.method === 'GET' && url.pathname === '/health') {
-        return json(response, 200, { status: 'ok', storage: store.storage ?? 'mongodb', simulator: { active: simulator.active, ambulanceId: simulator.ambulanceId, intervalMs: simulator.intervalMs } });
+        return json(response, 200, { status: 'ok', storage: store.storage ?? 'mongodb' });
       }
-      if (request.method === 'GET' && url.pathname === '/api/ambulances') return json(response, 200, { ambulances: await store.listAmbulances(), simulated: true });
-      const matches = url.pathname.match(/^\/api\/ambulances\/([^/]+)\/(latest|readings)$/);
+      if (request.method === 'GET' && url.pathname === '/api/ambulances') return json(response, 200, { ambulances: await store.listAmbulances() });
+      const matches = url.pathname.match(/^\/api\/ambulances\/([^/]+)\/observations$/);
       if (request.method === 'GET' && matches) {
         const ambulanceId = decodeURIComponent(matches[1]);
-        if (matches[2] === 'latest') return json(response, 200, { reading: await store.latest(ambulanceId), simulated: true });
+        const trip = await store.tripState(ambulanceId);
+        if (!trip || trip.status !== 'active') return json(response, 200, { trip, observations: [] });
         const requested = Number(url.searchParams.get('limit') ?? 30);
         const limit = Number.isSafeInteger(requested) ? Math.min(Math.max(requested, 1), 100) : 30;
-        return json(response, 200, { readings: await store.history(ambulanceId, limit), simulated: true });
+        try { return json(response, 200, { trip, observations: await store.deviceHistory(ambulanceId, trip.tripId, limit) }); }
+        catch { return json(response, 503, { error: 'Device observation storage unavailable.' }); }
       }
       const locationMatch = url.pathname.match(/^\/api\/ambulances\/([^/]+)\/location$/);
       const tripMatch = url.pathname.match(/^\/api\/ambulances\/([^/]+)\/trip\/(start|end)$/);
@@ -75,26 +68,19 @@ export function createApi({ store, simulator, routeService, telemetryToken }) {
       }
       if (request.method === 'GET' && url.pathname === '/api/stream') {
         response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-        response.write(': Smart Ambulance simulated telemetry stream\n\n');
-        const onReading = (reading) => response.write(`event: telemetry\ndata: ${JSON.stringify(reading)}\n\n`);
+        response.write(': Smart Ambulance event stream\n\n');
+        const onObservation = (observation) => response.write(`event: device-observation\ndata: ${JSON.stringify(observation)}\n\n`);
         const onLocation = (location) => response.write(`event: location\ndata: ${JSON.stringify(location)}\n\n`);
         const onTrip = (trip) => response.write(`event: trip\ndata: ${JSON.stringify(trip)}\n\n`);
-        events.on('reading', onReading);
+        events.on('deviceObservation', onObservation);
         events.on('location', onLocation);
         events.on('trip', onTrip);
         request.on('close', () => {
-          events.off('reading', onReading);
+          events.off('deviceObservation', onObservation);
           events.off('location', onLocation);
           events.off('trip', onTrip);
         });
         return;
-      }
-      if (request.method === 'POST' && url.pathname === '/api/telemetry') {
-        const reading = await readJson(request);
-        const errors = validateReading(reading);
-        if (errors.length) return json(response, 422, { errors });
-        await publish(reading);
-        return json(response, 201, { accepted: true, readingId: reading.readingId });
       }
       if (request.method === 'POST' && url.pathname === '/api/device-observations') {
         if (!telemetryToken) return json(response, 503, { error: 'Device ingestion is not configured.' });
@@ -110,7 +96,15 @@ export function createApi({ store, simulator, routeService, telemetryToken }) {
         try { result = await store.saveDeviceObservation(observation); }
         catch (error) { console.warn(`Device observation storage unavailable: ${error.message}`); return json(response, 503, { error: 'Durable telemetry storage unavailable. Retry later.' }); }
         if (result === 'conflict') return json(response, 409, { error: 'readingId was already used for different data.' });
-        if (result === 'created') events.emit('deviceObservation', observation);
+        if (result === 'created') {
+          try {
+            const trip = await store.tripState(observation.ambulanceId);
+            if (trip?.status === 'active' && trip.tripId === observation.tripId) {
+              const { fingerprint, ...event } = observation;
+              events.emit('deviceObservation', { ...event, receivedAt: new Date().toISOString() });
+            }
+          } catch (error) { console.warn(`Could not publish observation event: ${error.message}`); }
+        }
         return json(response, result === 'created' ? 201 : 200, { accepted: true, readingId: observation.readingId, duplicate: result === 'duplicate', durable: true });
       }
       if (request.method === 'POST' && locationMatch) {
@@ -142,5 +136,5 @@ export function createApi({ store, simulator, routeService, telemetryToken }) {
       return json(response, 500, { error: 'Internal server error' });
     }
   });
-  return { server, publish };
+  return { server };
 }
