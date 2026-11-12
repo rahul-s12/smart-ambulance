@@ -8,7 +8,8 @@ test('dashboard clears ended trips and ignores late locations', async () => {
   const element = (selector) => {
     if (!elements.has(selector)) elements.set(selector, {
       textContent: '', value: '', className: '', clientWidth: 500, clientHeight: 200,
-      replaceChildren() {}, add(option) { this.value ||= option.value; }, addEventListener() {},
+      replaceChildren() {}, append() {}, add(option) { this.value ||= option.value; }, addEventListener() {},
+      content: { cloneNode() { return { querySelector: element }; } },
       getContext: () => ({ scale() {}, clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, fillText() {} }),
     });
     return elements.get(selector);
@@ -22,12 +23,24 @@ test('dashboard clears ended trips and ignores late locations', async () => {
   }
   const trip = { ambulanceId: 'A', tripId: 'one', status: 'active' };
   const location = { ambulanceId: 'A', tripId: 'one', latitude: 12, longitude: 77, capturedAt: new Date().toISOString(), route: { distanceMeters: 1000, durationSeconds: 120, eta: new Date().toISOString(), routedAt: new Date().toISOString() } };
-  const responses = { '/health': { storage: 'mongodb' }, '/api/ambulances': { ambulances: [{ ambulanceId: 'A' }] }, '/api/ambulances/A/latest': { reading: null }, '/api/ambulances/A/readings?limit=30': { readings: [] }, '/api/ambulances/A/location': { trip, location } };
+  const responses = { '/health': { storage: 'mongodb' }, '/api/ambulances': { ambulances: [{ ambulanceId: 'A' }] }, '/api/ambulances/A/observations?limit=100': { trip, observations: [] }, '/api/ambulances/A/location': { trip, location } };
   const context = { document: { querySelector: element }, window: { addEventListener() {} }, devicePixelRatio: 1, Option: class { constructor(label, value) { this.value = value; } }, EventSource: FakeEventSource, fetch: async (path) => ({ ok: true, json: async () => responses[path] }), setInterval() {}, Intl, Date, Number, Math, console };
   vm.runInNewContext(await readFile(new URL('../app.js', import.meta.url), 'utf8'), context);
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(element('#etaTitle').textContent, /Estimated arrival/);
+  const reading = { ambulanceId: 'A', tripId: 'one', readingId: 'r1', metric: 'heartRateBpm', value: 80, observedAt: '2026-11-12T12:00:00.000Z', source: { type: 'ble', simulated: true } };
+  stream.emit('device-observation', reading);
+  assert.equal(element('#heartRate').textContent, '80');
+  assert.match(element('#heartStatus').textContent, /simulated/);
+  stream.emit('device-observation', { ...reading, readingId: 'old', value: 65, observedAt: '2026-11-12T11:00:00.000Z' });
+  assert.equal(element('#heartRate').textContent, '80');
+  stream.emit('device-observation', { ...reading, readingId: 'oxygen', metric: 'spo2Percent', value: 98 });
+  assert.equal(element('#spo2').textContent, '98');
+  assert.equal(element('#temperature').textContent, '—');
   stream.emit('trip', { ...trip, status: 'ended' });
+  assert.equal(element('#heartRate').textContent, '—');
+  stream.emit('device-observation', reading);
+  assert.equal(element('#heartRate').textContent, '—');
   assert.equal(element('#locationTitle').textContent, 'Trip ended');
   assert.equal(element('#etaTitle').textContent, 'ETA unavailable');
   stream.emit('location', location);
