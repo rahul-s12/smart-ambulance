@@ -13,6 +13,10 @@
     "node": ">=20"
   },
   "dependencies": {
-    "mongodb": "^6.21.0"
+    "mongodb": "^6.21.0",
+    "mqtt": "^5.16.1"
+  },
+  "devDependencies": {
+    "aedes": "^1.2.0"
   }
 }

@@ -62,6 +62,20 @@ Supported metric/unit pairs are `heartRateBpm`/`bpm`, `spo2Percent`/`percent`, a
 
 `201` confirms MongoDB stored a new observation. Repeating the same ID and data returns `200` with `duplicate: true`; reusing an ID with different content returns `409`. A `503` means no durable acknowledgement was issued and the client must retain and retry the observation. This endpoint never accepts into the memory fallback. Only newly accepted observations belonging to the current active trip generate `device-observation` events. Dashboard clients must also check the event's trip ID and timestamp; a delayed offline replay may be older than an already displayed reading.
 
+## MQTT ingestion
+
+MQTT is optional and disabled until `MQTT_URL` is set. We use the browser-managed EMQX Cloud broker; see [EMQX setup](EMQX.md). Set `MQTT_URL`, `MQTT_USERNAME` and `MQTT_PASSWORD` in `.env`. Use `mqtts://` with a trusted certificate and broker authentication. For an isolated local test broker only, `MQTT_URL=mqtt://127.0.0.1:1883` and `MQTT_ALLOW_INSECURE=true` permit unencrypted or anonymous connections. The service subscribes at QoS 1 and resubscribes after reconnecting. `/health` reports whether MQTT is configured, connected and subscribed.
+
+For a gateway ID containing 1–64 letters, digits, underscores or hyphens:
+
+- Publish the same observation JSON as HTTP to `smart-ambulance/v1/gateways/{gatewayId}/observations` at QoS 1 without retain.
+- Subscribe to `smart-ambulance/v1/gateways/{gatewayId}/acknowledgements` before publishing, and correlate each acknowledgement by `readingId`.
+- Remove a queued reading only for `status: "accepted"` with `durable: true` and the matching `readingId`. `duplicate: true` confirms a previously stored identical record. `status: "retry"`, a missing acknowledgement or connection loss means keep the record and retry with the same ID and content. `status: "rejected"` indicates invalid data or a conflicting ID; keep it for inspection rather than retrying blindly. A broker QoS acknowledgement alone is not a storage acknowledgement.
+
+Acknowledgements use QoS 1 and are not retained. Malformed JSON, invalid/missing reading IDs, retained messages and payloads larger than 8192 bytes receive no application acknowledgement; the gateway must treat that as unconfirmed. The subscriber uses a clean MQTT session, so the gateway must retry unconfirmed messages if either side disconnects. Observation deduplication is shared across HTTP and MQTT. The current phone app still uploads by HTTP; MQTT publishing on the phone is the next milestone.
+
+Configure broker ACLs before use: each gateway may publish only to its own observations topic and subscribe only to its own acknowledgement topic; the cloud service must be the only client permitted to publish acknowledgements. The broker must authenticate individual gateway identities and bind their topic permissions to those identities. Without those ACLs an attacker could inject readings or forge durable acknowledgements; MQTT topic names alone do not authenticate a gateway. The current HTTP token does not authenticate MQTT clients.
+
 ## Mobile location and ETA
 
 The mobile app should send a GPS update while an active trip is running:
@@ -100,4 +114,4 @@ Document required configuration names when implemented. Keep actual credentials,
 
 ## Current state
 
-MongoDB is the selected storage for device observations. MQTT, CoAP, dashboard integration for the device observation API, alerts, and ML remain future work.
+MongoDB is the selected storage for device observations. MQTT cloud ingestion is available; the phone MQTT publisher, CoAP, alerts, and ML remain future work.

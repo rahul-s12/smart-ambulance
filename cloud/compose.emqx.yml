@@ -1,0 +1,18 @@
+# Local broker for development. The published ports are bound to this computer.
+# Broker identities and authorization must be configured in the EMQX dashboard.
+services:
+  emqx:
+    image: emqx/emqx:6.3.2
+    hostname: smart-ambulance-emqx
+    environment:
+      EMQX_NODE__NAME: emqx@smart-ambulance-emqx
+      EMQX_NODE__DEFAULT_LISTENER_ADDRESS: all
+    ports:
+      - "127.0.0.1:1883:1883"
+      - "127.0.0.1:18083:18083"
+    volumes:
+      - emqx-data:/opt/emqx/data
+    restart: unless-stopped
+
+volumes:
+  emqx-data:
