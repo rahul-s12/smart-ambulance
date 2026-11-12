@@ -7,6 +7,11 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
 import 'package:sqflite/sqflite.dart';
 
+class TelemetryRejectedException implements Exception {
+  const TelemetryRejectedException(this.message);
+  final String message;
+}
+
 abstract interface class ObservationStore {
   Future<void> add(Map<String, Object?> observation);
   Future<Map<String, Object?>?> first();
@@ -42,12 +47,15 @@ class SqliteObservationStore implements ObservationStore {
 
 abstract interface class ObservationSender {
   Future<void> send(Map<String, Object?> observation);
+  void close() {}
 }
 
 class CloudObservationSender implements ObservationSender {
   CloudObservationSender({required this.baseUrl, required this.token, HttpClient? client}) : _client = client ?? HttpClient();
   final String baseUrl, token;
   final HttpClient _client;
+  @override
+  void close() { _client.close(force: true); }
   @override
   Future<void> send(Map<String, Object?> observation) async {
     if (baseUrl.trim().isEmpty || token.isEmpty) throw StateError('Cloud URL or telemetry token is not configured.');
@@ -72,7 +80,7 @@ class TelemetryQueue extends ChangeNotifier {
   final ObservationSender _sender;
   final _random = Random.secure();
   Future<void> _writes = Future.value();
-  bool _draining = false, _disposed = false, _retryWaiting = false, _drainRequested = false;
+  bool _draining = false, _disposed = false, _retryWaiting = false, _drainRequested = false, _blocked = false;
   Timer? _retry;
   int pending = 0;
   String status = 'Telemetry queue starting…';
@@ -98,7 +106,7 @@ class TelemetryQueue extends ChangeNotifier {
     _writes = _writes.then((_) async {
       await _store.add(observation);
       pending = await _store.count();
-      status = '$pending telemetry readings pending.';
+      if (!_blocked) status = '$pending telemetry readings pending.';
       _notify();
       if (!_disposed) unawaited(_drain());
     }).catchError((Object _) {
@@ -108,7 +116,7 @@ class TelemetryQueue extends ChangeNotifier {
   }
 
   Future<void> _drain() async {
-    if (_disposed || _retryWaiting) return;
+    if (_disposed || _retryWaiting || _blocked) return;
     if (_draining) { _drainRequested = true; return; }
     _draining = true;
     try {
@@ -121,9 +129,13 @@ class TelemetryQueue extends ChangeNotifier {
         status = pending == 0 ? 'Telemetry uploaded.' : '$pending telemetry readings pending.';
         _notify();
       }
+    } on TelemetryRejectedException {
+      _blocked = true;
+      status = 'Telemetry rejected; $pending readings retained. Check configuration or data.';
+      _notify();
     } catch (_) {
       if (!_disposed) {
-        status = 'Telemetry upload pending ($pending). Check cloud connection and token.';
+        status = 'Telemetry upload pending ($pending). Check connection and credentials.';
         _notify();
         _retry?.cancel();
         _retryWaiting = true;
@@ -136,5 +148,5 @@ class TelemetryQueue extends ChangeNotifier {
   }
 
   @override
-  void dispose() { _disposed = true; _retry?.cancel(); super.dispose(); }
+  void dispose() { _disposed = true; _retry?.cancel(); _sender.close(); super.dispose(); }
 }

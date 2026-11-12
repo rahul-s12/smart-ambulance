@@ -11,6 +11,7 @@ import 'location/location_tracker.dart';
 import 'location/location_upload.dart';
 import 'trip/trip_controller.dart';
 import 'telemetry/telemetry_queue.dart';
+import 'telemetry/mqtt_observation_sender.dart';
 
 final _healthService = Guid('1840');
 final _liveObservations = Guid('2B8B');
@@ -48,10 +49,9 @@ class _GatewayPageState extends State<GatewayPage> {
   final _tripController = TripController();
   final _telemetryQueue = TelemetryQueue(
     SqliteObservationStore(),
-    CloudObservationSender(
-      baseUrl: const String.fromEnvironment('CLOUD_API_BASE_URL'),
-      token: const String.fromEnvironment('TELEMETRY_INGEST_TOKEN'),
-    ),
+    const String.fromEnvironment('TELEMETRY_TRANSPORT', defaultValue: 'mqtt') == 'http'
+      ? CloudObservationSender(baseUrl: const String.fromEnvironment('CLOUD_API_BASE_URL'), token: const String.fromEnvironment('TELEMETRY_INGEST_TOKEN'))
+      : MqttObservationSender(url: const String.fromEnvironment('MQTT_URL'), username: const String.fromEnvironment('MQTT_USERNAME'), password: const String.fromEnvironment('MQTT_PASSWORD'), gatewayId: const String.fromEnvironment('MQTT_GATEWAY_ID')),
   );
   final _locationUpload = LocationUploadController(
     CloudLocationApi(

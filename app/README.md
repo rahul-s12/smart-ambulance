@@ -74,15 +74,30 @@ survive app restarts and continue retrying while the app is open, including
 after the trip ends. Observations are queued only when a trip is active and the
 ESP32 is connected. Current ESP32 vitals are simulated and are labelled as such.
 
-For local testing, enable `TELEMETRY_INGEST_TOKEN` in the cloud `.env`, then run:
+By default, telemetry uses EMQX over MQTT with TLS. Create a separate MQTT
+username/password for this phone in EMQX, and authorize it to publish only to
+`smart-ambulance/v1/gateways/phone-1/observations` and subscribe only to
+`smart-ambulance/v1/gateways/phone-1/acknowledgements` (replace `phone-1` with
+this phone's unique gateway ID). The cloud subscriber must be the only client
+authorized to publish acknowledgement messages. MQTT QoS 1 broker delivery
+alone does not delete a reading; the app requires the cloud's matching durable
+acknowledgement. A rejected reading remains queued and stops draining so it can
+be investigated. A lost connection or unconfirmed acknowledgement is retried.
+
+Start the cloud HTTP service for trip and GPS management, and run for a phone:
 
 ```powershell
-flutter run --dart-define=CLOUD_API_BASE_URL=http://10.0.2.2:3000 --dart-define=TELEMETRY_INGEST_TOKEN=your-test-token
+flutter run --dart-define=CLOUD_API_BASE_URL=http://YOUR_PC_LAN_IP:3000 --dart-define=MQTT_URL=mqtts://YOUR_EMQX_HOST:8883 --dart-define=MQTT_USERNAME=YOUR_PHONE_USERNAME --dart-define=MQTT_PASSWORD=YOUR_PHONE_PASSWORD --dart-define=MQTT_GATEWAY_ID=phone-1
 ```
 
-Use the computer's LAN IP in place of `10.0.2.2` on a physical phone. The
-build-time shared token and local HTTP setup are for development only: the
-token can be extracted from the app and traffic is unencrypted. Production
-requires HTTPS and proper device-specific authentication. The dashboard does
-not yet display these observations; they are stored in MongoDB's
-`device_observations` collection.
+For the Android emulator, use `10.0.2.2` as the HTTP server host. Never put
+production credentials into build-time defines: they can be extracted from the
+app binary. Local HTTP trip/GPS traffic is unencrypted; production requires
+HTTPS, provisioned device-specific credentials, and server-side authorization.
+MQTT requires `mqtts://` and uses normal certificate verification. Retries run
+while the app is open. The dashboard must run the device-observation version
+from the `dashboard` branch.
+
+For development only, `--dart-define=TELEMETRY_TRANSPORT=http` selects the
+previous HTTP uploader; also supply `CLOUD_API_BASE_URL` and the matching
+`TELEMETRY_INGEST_TOKEN`. No automatic transport fallback is enabled.
