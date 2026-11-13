@@ -12,9 +12,9 @@ void main() {
     await tester.pumpWidget(const SmartAmbulanceApp());
     expect(find.text('Smart Ambulance'), findsOneWidget);
     expect(find.text('Find device'), findsOneWidget);
-    expect(find.text('Disconnected'), findsOneWidget);
+    expect(find.text('Connect your device'), findsOneWidget);
     expect(find.text('Streaming'), findsNothing);
-    expect(find.byTooltip('Find device'), findsOneWidget);
+    expect(find.byTooltip('Appearance'), findsOneWidget);
   });
 
   for (final width in [320.0, 390.0, 800.0]) {

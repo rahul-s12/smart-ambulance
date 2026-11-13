@@ -7,6 +7,8 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'gateway_view.dart';
+import 'app_theme.dart';
+import 'ble/connection_flow.dart';
 import 'location/location_tracker.dart';
 import 'location/location_upload.dart';
 import 'trip/trip_controller.dart';
@@ -23,20 +25,51 @@ const _temperatureCode = 0x00024A00;
 
 void main() => runApp(const SmartAmbulanceApp());
 
-class SmartAmbulanceApp extends StatelessWidget {
+class SmartAmbulanceApp extends StatefulWidget {
   const SmartAmbulanceApp({super.key});
+  @override
+  State<SmartAmbulanceApp> createState() => _SmartAmbulanceAppState();
+}
+
+class _SmartAmbulanceAppState extends State<SmartAmbulanceApp> {
+  final _appearance = ThemePreference();
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_appearance.load());
+  }
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'Smart Ambulance',
-    debugShowCheckedModeBanner: false,
-    theme: gatewayTheme,
-    home: const GatewayPage(),
+  void dispose() {
+    _appearance.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _appearance,
+    builder: (context, _) => MaterialApp(
+      title: 'Smart Ambulance',
+      debugShowCheckedModeBanner: false,
+      theme: ambulanceTheme(Brightness.light),
+      darkTheme: ambulanceTheme(Brightness.dark),
+      themeMode: _appearance.mode,
+      home: GatewayPage(
+        themeMode: _appearance.mode,
+        onThemeChanged: _appearance.select,
+      ),
+    ),
   );
 }
 
 class GatewayPage extends StatefulWidget {
-  const GatewayPage({super.key});
+  const GatewayPage({
+    super.key,
+    this.themeMode = ThemeMode.system,
+    this.onThemeChanged,
+  });
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode>? onThemeChanged;
 
   @override
   State<GatewayPage> createState() => _GatewayPageState();
@@ -44,14 +77,22 @@ class GatewayPage extends StatefulWidget {
 
 class _GatewayPageState extends State<GatewayPage> {
   final _devices = <ScanResult>[];
-  final _events = <String>[];
   final _locationTracker = LocationTracker();
   final _tripController = TripController();
   final _telemetryQueue = TelemetryQueue(
     SqliteObservationStore(),
-    const String.fromEnvironment('TELEMETRY_TRANSPORT', defaultValue: 'mqtt') == 'http'
-      ? CloudObservationSender(baseUrl: const String.fromEnvironment('CLOUD_API_BASE_URL'), token: const String.fromEnvironment('TELEMETRY_INGEST_TOKEN'))
-      : MqttObservationSender(url: const String.fromEnvironment('MQTT_URL'), username: const String.fromEnvironment('MQTT_USERNAME'), password: const String.fromEnvironment('MQTT_PASSWORD'), gatewayId: const String.fromEnvironment('MQTT_GATEWAY_ID')),
+    const String.fromEnvironment('TELEMETRY_TRANSPORT', defaultValue: 'mqtt') ==
+            'http'
+        ? CloudObservationSender(
+            baseUrl: const String.fromEnvironment('CLOUD_API_BASE_URL'),
+            token: const String.fromEnvironment('TELEMETRY_INGEST_TOKEN'),
+          )
+        : MqttObservationSender(
+            url: const String.fromEnvironment('MQTT_URL'),
+            username: const String.fromEnvironment('MQTT_USERNAME'),
+            password: const String.fromEnvironment('MQTT_PASSWORD'),
+            gatewayId: const String.fromEnvironment('MQTT_GATEWAY_ID'),
+          ),
   );
   final _locationUpload = LocationUploadController(
     CloudLocationApi(
@@ -71,13 +112,34 @@ class _GatewayPageState extends State<GatewayPage> {
   bool _disconnecting = false;
   bool _controlPending = false;
   Timer? _controlFeedbackTimer;
+  Timer? _telemetryRetryTimer;
+  DateTime? _lastObservationAt;
+  int? _pendingCommand;
+  bool _healthReady = false;
+  bool get _receivingTelemetry =>
+      _tripController.isActive &&
+      _healthReady &&
+      _lastObservationAt != null &&
+      DateTime.now().difference(_lastObservationAt!) <
+          const Duration(seconds: 15);
+
+  void _ensureTripTelemetry() {
+    if (!mounted || !_tripController.isActive) return;
+    setState(() {}); // Refresh freshness even when notifications stop.
+    if (!_healthReady ||
+        _connecting ||
+        _disconnecting ||
+        _controlPending ||
+        _receivingTelemetry) {
+      return;
+    }
+    unawaited(_writeControl(0x01));
+  }
+
   String? _selectedId;
   bool _connecting = false;
   bool _streaming = false;
   String _status = 'Ready to scan for Smart_Ambulance';
-  int? _heartRate;
-  int? _spo2;
-  double? _temperature;
   bool _tripOperationPending = false;
 
   @override
@@ -89,6 +151,10 @@ class _GatewayPageState extends State<GatewayPage> {
     _telemetryQueue.addListener(_onTelemetryQueueChanged);
     unawaited(_telemetryQueue.initialize());
     unawaited(_restoreTrip());
+    _telemetryRetryTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => _ensureTripTelemetry(),
+    );
     _scanSubscription = FlutterBluePlus.scanResults.listen((results) {
       if (!mounted) return;
       setState(() {
@@ -113,6 +179,7 @@ class _GatewayPageState extends State<GatewayPage> {
     _telemetryQueue
       ..removeListener(_onTelemetryQueueChanged)
       ..dispose();
+    _telemetryRetryTimer?.cancel();
     _controlFeedbackTimer?.cancel();
     _scanSubscription?.cancel();
     _connectionSubscription?.cancel();
@@ -156,45 +223,76 @@ class _GatewayPageState extends State<GatewayPage> {
   }
 
   Future<void> _restoreTrip() async {
-    _tripOperationPending = true;
+    setState(() => _tripOperationPending = true);
     try {
       final saved = await _locationUpload.restore();
       if (!mounted || saved == null || saved.endPending) return;
       _tripController.restore(saved.trip);
+      _ensureTripTelemetry();
       await _locationTracker.start();
     } catch (_) {
       if (mounted) setState(() => _status = 'Could not restore saved trip.');
-    } finally { _tripOperationPending = false; }
+    } finally {
+      if (mounted) setState(() => _tripOperationPending = false);
+    }
   }
 
   void _onLocationUploadChanged() {
     if (mounted) setState(() {});
   }
 
-  void _onTelemetryQueueChanged() { if (mounted) setState(() {}); }
+  void _onTelemetryQueueChanged() {
+    if (mounted) setState(() {});
+  }
 
   Future<void> _startTrip(TripConfiguration configuration) async {
-    if (_tripOperationPending || _locationUpload.endPending) return;
-    if (configuration.validationError != null) { _tripController.start(configuration); return; }
-    _tripOperationPending = true;
+    if (_tripOperationPending ||
+        _locationUpload.endPending ||
+        !_healthReady ||
+        _connecting) {
+      return;
+    }
+    if (configuration.validationError != null) {
+      _tripController.start(configuration);
+      return;
+    }
+    setState(() => _tripOperationPending = true);
     try {
-      if (!await _locationUpload.startCloudTrip(configuration) || !mounted) return;
-      if (!_tripController.start(configuration)) return;
-      try { await _locationUpload.persistActiveTrip(_tripController.activeTrip!); } catch (_) {
-        if (mounted) setState(() => _status = 'Could not save trip on this phone. The trip may not recover after restart.');
+      if (!await _locationUpload.startCloudTrip(configuration) || !mounted) {
+        return;
       }
+      if (!_tripController.start(configuration)) return;
+      try {
+        await _locationUpload.persistActiveTrip(_tripController.activeTrip!);
+      } catch (_) {
+        if (mounted) {
+          setState(
+            () => _status = 'Could not save trip on this phone. The trip may not recover after restart.',
+          );
+        }
+      }
+      _ensureTripTelemetry();
       await _locationTracker.start();
-    } finally { _tripOperationPending = false; }
+    } finally {
+      if (mounted) setState(() => _tripOperationPending = false);
+    }
   }
 
   Future<void> _endTrip() async {
     if (_tripOperationPending) return;
-    _tripOperationPending = true;
+    setState(() => _tripOperationPending = true);
     try {
       if (!await _locationUpload.endCloudTrip() || !mounted) return;
       _tripController.end();
+      _lastObservationAt = null;
+      _controlFeedbackTimer?.cancel();
+      _controlPending = false;
+      _pendingCommand = null;
+      if (_healthReady) await _writeControl(0x02);
       await _locationTracker.stop();
-    } finally { _tripOperationPending = false; }
+    } finally {
+      if (mounted) setState(() => _tripOperationPending = false);
+    }
   }
 
   Future<void> _scan() async {
@@ -273,34 +371,58 @@ class _GatewayPageState extends State<GatewayPage> {
         _streaming = false;
         _observations = null;
         _control = null;
-        _clearVitalReadings();
+        _resetTelemetryState();
       });
-      await result.device.connect(
-        license: License.nonprofit,
-        timeout: const Duration(seconds: 15),
-      );
-      _device = result.device;
-      _connectionSubscription = _device!.connectionState.listen((state) {
-        if (state == BluetoothConnectionState.disconnected && mounted) {
-          setState(() {
-            _controlFeedbackTimer?.cancel();
-            _controlPending = false;
-            _streaming = false;
-            _observations = null;
-            _control = null;
-            _clearVitalReadings();
-            _device = null;
-            _status = 'Disconnected. You can scan again.';
+      await connectWithTransientRetry(
+        connect: () async {
+          await result.device.connect(
+            license: License.nonprofit,
+            timeout: const Duration(seconds: 15),
+            mtu: null,
+          );
+          if (!mounted) {
+            await result.device.disconnect();
+            return;
+          }
+          _device = result.device;
+          _connectionSubscription = _device!.connectionState.listen((state) {
+            if (state == BluetoothConnectionState.disconnected && mounted) {
+              setState(() {
+                _controlFeedbackTimer?.cancel();
+                _controlPending = false;
+                _streaming = false;
+                _observations = null;
+                _control = null;
+                _resetTelemetryState();
+                _device = null;
+                _status = 'Disconnected. You can scan again.';
+              });
+            }
           });
-        }
-      });
-      await _pairBeforeTelemetry(result.device);
-      await _discoverHealthService();
+          await _pairBeforeTelemetry(result.device);
+          await _discoverHealthService();
+        },
+        disconnect: () async {
+          await _connectionSubscription?.cancel();
+          await _observationsSubscription?.cancel();
+          await _controlSubscription?.cancel();
+          await _disconnectAfterConnectionFailure(result.device);
+        },
+        canRetry: () => mounted,
+        onRetry: () {
+          if (mounted) {
+            setState(() => _status = 'Connection interrupted. Retrying once…');
+          }
+        },
+      );
     } catch (error) {
       await _disconnectAfterConnectionFailure(result.device);
       if (mounted) setState(() => _status = 'Connection failed: $error');
     } finally {
-      if (mounted) setState(() => _connecting = false);
+      if (mounted) {
+        setState(() => _connecting = false);
+        _ensureTripTelemetry();
+      }
     }
   }
 
@@ -309,10 +431,19 @@ class _GatewayPageState extends State<GatewayPage> {
   /// telemetry to trigger Android's automatic pairing prompt.
   Future<void> _pairBeforeTelemetry(BluetoothDevice device) async {
     if (!Platform.isAndroid) return;
-    if (mounted) {
-      setState(() => _status = 'Pairing with ${device.platformName}…');
-    }
-    await device.createBond(timeout: 30);
+    await ensureAndroidBond(
+      currentState: () =>
+          device.bondState.first.timeout(const Duration(seconds: 10)),
+      waitForBonding: () => device.bondState
+          .firstWhere((state) => state != BluetoothBondState.bonding)
+          .timeout(const Duration(seconds: 60)),
+      createBond: () => device.createBond(timeout: 60),
+      onPairing: () {
+        if (mounted) {
+          setState(() => _status = 'Pairing with ${device.platformName}…');
+        }
+      },
+    );
   }
 
   Future<void> _disconnectAfterConnectionFailure(BluetoothDevice device) async {
@@ -328,7 +459,7 @@ class _GatewayPageState extends State<GatewayPage> {
         _streaming = false;
         _observations = null;
         _control = null;
-        _clearVitalReadings();
+        _resetTelemetryState();
         _device = null;
       });
     }
@@ -344,8 +475,7 @@ class _GatewayPageState extends State<GatewayPage> {
       if (service.uuid == _healthService) healthService = service;
     }
     if (healthService == null) {
-      setState(() => _status = 'GHSS (0x1840) was not found on this device.');
-      return;
+      throw StateError('Health service was not found on this device.');
     }
     for (final characteristic in healthService.characteristics) {
       if (characteristic.uuid == _liveObservations) {
@@ -354,8 +484,7 @@ class _GatewayPageState extends State<GatewayPage> {
       if (characteristic.uuid == _controlPoint) _control = characteristic;
     }
     if (_observations == null || _control == null) {
-      setState(() => _status = 'GHSS is missing required characteristics.');
-      return;
+      throw StateError('Health service is missing required characteristics.');
     }
     _observationsSubscription = _observations!.lastValueStream.listen(
       _decodeObservation,
@@ -365,16 +494,21 @@ class _GatewayPageState extends State<GatewayPage> {
     );
     await _observations!.setNotifyValue(true);
     await _control!.setNotifyValue(true);
-    if (mounted) {
-      setState(() => _status = 'Connected and ready to start telemetry.');
-      _addEvent('GHSS notifications and control indications enabled.');
+    if (mounted && _device == device && device.isConnected) {
+      setState(() {
+        _healthReady = true;
+        _status = 'Device connected.';
+      });
     }
   }
 
   Future<void> _writeControl(int command) async {
     final control = _control;
     if (control == null || _controlPending || _disconnecting) return;
-    setState(() => _controlPending = true);
+    setState(() {
+      _controlPending = true;
+      _pendingCommand = command;
+    });
     _controlFeedbackTimer?.cancel();
     _controlFeedbackTimer = Timer(const Duration(seconds: 10), () {
       if (!mounted || !_controlPending) return;
@@ -414,9 +548,7 @@ class _GatewayPageState extends State<GatewayPage> {
         try {
           await _control!.write([0x02], withoutResponse: false);
         } catch (_) {
-          _addEvent(
-            'Telemetry stop could not be acknowledged before disconnecting.',
-          );
+          // Disconnect still proceeds when the sensor cannot acknowledge stop.
         }
       }
       await device.disconnect();
@@ -427,7 +559,7 @@ class _GatewayPageState extends State<GatewayPage> {
           _streaming = false;
           _observations = null;
           _control = null;
-          _clearVitalReadings();
+          _resetTelemetryState();
           _device = null;
           _status = 'Disconnected. You can scan again.';
         });
@@ -440,26 +572,25 @@ class _GatewayPageState extends State<GatewayPage> {
   }
 
   void _handleControlResponse(List<int> value) {
-    if (value.isEmpty || !mounted) return;
+    if (value.isEmpty || !mounted || !_controlPending) return;
+    final command = _pendingCommand;
     _controlFeedbackTimer?.cancel();
-    setState(() => _controlPending = false);
-    if (value.first == 0x80) {
-      setState(() {
-        _streaming = !_streaming;
-        _status = _streaming ? 'Telemetry streaming' : 'Telemetry stopped';
-      });
-      _addEvent(
-        _streaming
-            ? 'ESP32 accepted start command.'
-            : 'ESP32 accepted stop command.',
-      );
-    } else {
-      _addEvent('Control response: ${_hex(value)}');
-    }
+    setState(() {
+      _controlPending = false;
+      _pendingCommand = null;
+      if (value.first == 0x80) {
+        _streaming = command == 0x01 && _tripController.isActive;
+      }
+    });
   }
 
   void _decodeObservation(List<int> frame) {
-    if (frame.length < 16 || !mounted) return;
+    if (frame.length < 16 ||
+        !mounted ||
+        !_tripController.isActive ||
+        !_healthReady) {
+      return;
+    }
     final code = _uint32(frame, 6);
     final mantissa = _int24(frame, 12);
     final exponent = frame[15] > 127 ? frame[15] - 256 : frame[15];
@@ -475,26 +606,27 @@ class _GatewayPageState extends State<GatewayPage> {
     final tripId = _locationUpload.activeTripId;
     final deviceId = _device?.remoteId.str;
     if (trip != null && tripId != null && deviceId != null) {
-      _telemetryQueue.record(ambulanceId: trip.configuration.ambulanceId, tripId: tripId, deviceId: deviceId, metric: metric.$1, value: value.toDouble(), unit: metric.$2, observedAt: DateTime.now());
+      _telemetryQueue.record(
+        ambulanceId: trip.configuration.ambulanceId,
+        tripId: tripId,
+        deviceId: deviceId,
+        metric: metric.$1,
+        value: value.toDouble(),
+        unit: metric.$2,
+        observedAt: DateTime.now(),
+      );
     }
     setState(() {
-      if (code == _heartRateCode) {
-        _heartRate = value.round();
-      } else if (code == _spo2Code) {
-        _spo2 = value.round();
-      } else if (code == _temperatureCode) {
-        _temperature = value.toDouble();
-      } else {
-        return;
-      }
+      _lastObservationAt = DateTime.now();
+      _streaming = true;
       _status = 'Telemetry streaming';
     });
   }
 
-  void _clearVitalReadings() {
-    _heartRate = null;
-    _spo2 = null;
-    _temperature = null;
+  void _resetTelemetryState() {
+    _healthReady = false;
+    _lastObservationAt = null;
+    _pendingCommand = null;
   }
 
   int _uint32(List<int> data, int offset) =>
@@ -509,41 +641,26 @@ class _GatewayPageState extends State<GatewayPage> {
     return value & 0x800000 == 0 ? value : value - 0x1000000;
   }
 
-  String _hex(List<int> value) =>
-      value.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join(' ');
-
-  void _addEvent(String event) {
-    if (!mounted) return;
-    setState(() {
-      _events.insert(0, event);
-      if (_events.length > 5) _events.removeLast();
-    });
-  }
-
   @override
   Widget build(BuildContext context) => GatewayView(
     status: _status,
-    connected: _device != null && _observations != null,
+    connected: _healthReady,
+    themeMode: widget.themeMode,
+    onThemeChanged: widget.onThemeChanged,
+    tripBusy: _tripOperationPending || _locationUpload.endPending,
+    telemetryReceiving: _receivingTelemetry,
+    onRetryLocation: () => _locationTracker.start(),
     scanning: _scanning,
     connecting: _connecting,
     disconnecting: _disconnecting,
-    streaming: _streaming,
-    controlPending: _controlPending,
     scanCompleted: _scanCompleted,
-    deviceName: _device?.platformName,
-    deviceId: _device?.remoteId.str,
     selectedId: _selectedId,
-    heartRate: _heartRate,
-    spo2: _spo2,
-    temperature: _temperature,
     location: _locationTracker.latest,
     locationStatus: _locationTracker.status,
     locationTracking: _locationTracker.isTracking,
     locationUploadStatus: _locationUpload.status,
-    locationUploading: _locationUpload.isUploading,
     telemetryUploadStatus: _telemetryQueue.status,
     routeEstimate: _locationUpload.route,
-    events: _events,
     devices: [
       for (final result in _devices)
         GatewayDevice(
@@ -554,8 +671,6 @@ class _GatewayPageState extends State<GatewayPage> {
         ),
     ],
     onScan: _scan,
-    onStart: () => _writeControl(0x01),
-    onStop: () => _writeControl(0x02),
     onDisconnect: _disconnect,
     activeTrip: _tripController.activeTrip,
     tripStatus: _tripController.status,

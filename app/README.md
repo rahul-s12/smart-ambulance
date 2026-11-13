@@ -24,14 +24,14 @@ Sensor acquisition and OLED control belong to `esp32/`. Durable server storage a
 
 ## Current state
 
-An Android Flutter project is present. The first implemented screen is a BLE gateway for the ESP32 demonstration firmware:
+An Android Flutter project is present. The driver interface connects to the ESP32 demonstration firmware:
 
 - scans for the Generic Health Sensor Service (`0x1840`);
 - connects to `Smart_Ambulance`, discovers `0x2B8B` and `0x2BF4`, and enables their notification / indication subscriptions;
 - sends `0x01` to start telemetry and `0x02` to stop it; and
-- decodes the simulated heart-rate, SpO2, and temperature observations for display.
-- includes foreground phone-GPS tracking, displaying latitude, longitude, accuracy, speed when available, and latest-fix time.
-- includes local trip setup for an ambulance ID and assigned hospital. The
+- decodes ESP32 heart-rate, SpO2, and temperature observations for cloud upload; driver screens do not show vital values.
+- includes foreground phone-GPS tracking, displaying latitude, longitude, accuracy, speed when available.
+- includes assigned-hospital selection using a configured ambulance ID. The
   demo destination is General Hospital Yelahanka, using an approximate hospital
   location; its ambulance entrance must be verified before real-world use.
 - uploads GPS during an active trip to the cloud location endpoint and displays
@@ -42,8 +42,13 @@ An Android Flutter project is present. The first implemented screen is a BLE gat
 1. Install Android Studio and its Android SDK, then run `flutter doctor` until the Android toolchain is available.
 2. Connect an Android phone with developer mode and USB debugging enabled, or use an Android emulator with Bluetooth support where available.
 3. From this folder, run `flutter pub get` and then `flutter run`.
-4. Start the ESP32 firmware, tap **Scan for Smart_Ambulance**, select the device, and complete the phone pairing prompt.
-5. Tap **Start telemetry**. The app enables the required GATT subscriptions before sending the `0x01` command.
+4. Start the ESP32 firmware, tap **Find device**, select the device, and complete the phone pairing prompt.
+5. With cloud configuration supplied below, choose the hospital and tap **Start trip**. GPS starts and the app automatically sends the `0x01` telemetry command.
+
+Android reuses an existing ESP32 bond and prompts for pairing only when the
+phone reports the device is not bonded. A transient Android GATT connection
+failure is retried once. If repeated pairing prompts continue, check that the
+ESP32 also retained its bond and identity; the app does not remove either bond.
 
 ## Run with live location upload
 
@@ -72,7 +77,7 @@ The phone queues individual BLE observations in SQLite and removes them only
 after the cloud returns a matching durable acknowledgement. Pending observations
 survive app restarts and continue retrying while the app is open, including
 after the trip ends. Observations are queued only when a trip is active and the
-ESP32 is connected. Current ESP32 vitals are simulated and are labelled as such.
+ESP32 is connected. Current ESP32 observations are simulated; readings are shown on the dashboard, not in the driver app.
 
 By default, telemetry uses EMQX over MQTT with TLS. Create a separate MQTT
 username/password for this phone in EMQX, and authorize it to publish only to
@@ -101,3 +106,43 @@ from the `dashboard` branch.
 For development only, `--dart-define=TELEMETRY_TRANSPORT=http` selects the
 previous HTTP uploader; also supply `CLOUD_API_BASE_URL` and the matching
 `TELEMETRY_INGEST_TOKEN`. No automatic transport fallback is enabled.
+
+
+## Minimal driver interface
+
+The app has three stages: connect the sensor, select the assigned hospital, and
+view the active trip. Starting a trip starts GPS and requests sensor telemetry
+automatically. There are no manual telemetry controls or patient vital values in
+the driver interface. The top bar provides appearance (Light/Dark/System, saved
+on the phone) and a Disconnect action while connected.
+
+During an active trip the app checks sensor readiness every 5 seconds. If no
+valid observation has arrived within 15 seconds it requests streaming again,
+without overlapping a pending control request. Command acknowledgement alone
+does not claim that readings are arriving. Disconnecting the sensor keeps the
+trip and GPS running; use Reconnect to find it again. Once reconnected, telemetry
+resumes automatically. Ending a trip stops new observation collection and GPS;
+already queued observations still drain to the cloud. These retries operate
+while the app is open, not as a background service.
+
+The ambulance identity is configured with `--dart-define=AMBULANCE_ID=AMB-001`.
+The existing demo default remains `SIM-AMB-001`; hospital selection is the only
+trip form field.
+
+Before moving to another branch, test on the phone:
+1. Launch disconnected: only device setup is visible. Connect: hospital setup
+   appears, with Disconnect at the top right and no vital readings.
+2. Choose Light, Dark and System. Restart the app and verify the choice persists;
+   in System mode change the phone theme and verify the app follows it.
+3. Select the hospital and start a trip. Check automatic GPS and telemetry,
+   latitude/longitude, accuracy, speed, route distance, ETA and arrival.
+4. Interrupt sensor data: the waiting status should appear within 20 seconds.
+   Restore data and verify telemetry recovers without a separate Start button.
+5. Disconnect or power-cycle the ESP32 during a trip. GPS and End trip must stay
+   available. Reconnect and verify telemetry uploads resume for the same trip.
+6. Disable internet briefly. Restore it and verify pending uploads recover.
+7. End the trip: return to hospital selection if still connected; no new
+   observations or GPS fixes should be uploaded for the ended trip. Queued
+   observations may finish uploading. Start another trip and verify it works.
+8. Deny GPS permission or disable phone location, then restore it and use Retry
+   GPS. Check the interface at large text size and in both orientations.
