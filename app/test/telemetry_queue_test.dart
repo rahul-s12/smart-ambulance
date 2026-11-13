@@ -11,7 +11,7 @@ class MemoryStore implements ObservationStore {
   @override
   Future<Map<String, Object?>?> first() async => items.isEmpty ? null : items.first;
   @override
-  Future<List<Map<String, Object?>>> batch(int limit) async => items.isEmpty ? [] : [items.first, ...items.skip(1).toList().reversed.take(limit - 1)];
+  Future<List<Map<String, Object?>>> batch(int limit, {Set<String> exclude = const {}}) async { final available = items.where((item) => !exclude.contains(item['readingId'])).toList(); return available.isEmpty || limit <= 0 ? [] : [available.first, ...available.skip(1).toList().reversed.take(limit - 1)]; }
   @override
   Future<void> remove(String id) async => items.removeWhere((item) => item['readingId'] == id);
   @override
@@ -42,7 +42,35 @@ class GatedSender implements ObservationSender {
   void close() {}
 }
 
+class IndividuallyGatedSender implements ObservationSender {
+  final sent = <String>[];
+  final gates = <String, Completer<void>>{};
+  @override
+  Future<void> send(Map<String, Object?> observation) async {
+    final id = observation['readingId'] as String;
+    sent.add(id);
+    await (gates[id] = Completer<void>()).future;
+  }
+  @override
+  void close() {}
+}
+
 void main() {
+  test('a slow acknowledgement does not block newer readings', () async {
+    final store = MemoryStore();
+    for (var i = 0; i < 10; i++) { await store.add({'readingId': '$i'}); }
+    final sender = IndividuallyGatedSender();
+    final queue = TelemetryQueue(store, sender);
+    await queue.initialize();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await store.add({'readingId': '10'});
+    sender.gates['9']!.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(sender.sent, contains('10'));
+    expect(store.items.any((item) => item['readingId'] == '0'), isTrue);
+    queue.dispose();
+    for (final gate in sender.gates.values) { if (!gate.isCompleted) gate.complete(); }
+  });
   test('cloud sender requires matching durable acknowledgement', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     var calls = 0;

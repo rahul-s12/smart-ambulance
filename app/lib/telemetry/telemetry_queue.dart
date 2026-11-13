@@ -15,7 +15,7 @@ class TelemetryRejectedException implements Exception {
 abstract interface class ObservationStore {
   Future<void> add(Map<String, Object?> observation);
   Future<Map<String, Object?>?> first();
-  Future<List<Map<String, Object?>>> batch(int limit);
+  Future<List<Map<String, Object?>>> batch(int limit, {Set<String> exclude = const {}});
   Future<void> remove(String id);
   Future<int> count();
 }
@@ -24,8 +24,14 @@ class SqliteObservationStore implements ObservationStore {
   Future<Database>? _database;
   Future<Database> get database => _database ??= _open();
   Future<Database> _open() async => openDatabase(
-    path.join(await getDatabasesPath(), 'telemetry_queue.db'), version: 1,
-    onCreate: (db, version) => db.execute('CREATE TABLE pending (id TEXT PRIMARY KEY, payload TEXT NOT NULL, position INTEGER NOT NULL)'),
+    path.join(await getDatabasesPath(), 'telemetry_queue.db'), version: 2,
+    onCreate: (db, version) async {
+      await db.execute('CREATE TABLE pending (id TEXT PRIMARY KEY, payload TEXT NOT NULL, position INTEGER NOT NULL)');
+      await db.execute('CREATE INDEX pending_position ON pending(position)');
+    },
+    onUpgrade: (db, oldVersion, newVersion) async {
+      await db.execute('CREATE INDEX IF NOT EXISTS pending_position ON pending(position)');
+    },
   );
   @override
   Future<void> add(Map<String, Object?> observation) async {
@@ -41,11 +47,17 @@ class SqliteObservationStore implements ObservationStore {
     return rows.isEmpty ? null : Map<String, Object?>.from(jsonDecode(rows.first['payload'] as String) as Map);
   }
   @override
-  Future<List<Map<String, Object?>>> batch(int limit) async {
+  Future<List<Map<String, Object?>>> batch(int limit, {Set<String> exclude = const {}}) async {
+    if (limit <= 0) return [];
     final db = await database;
-    final oldest = await db.query('pending', orderBy: 'position ASC', limit: 1);
-    if (oldest.isEmpty) return [];
-    final newest = await db.query('pending', where: 'id != ?', whereArgs: [oldest.first['id']], orderBy: 'position DESC', limit: limit - 1);
+    final where = exclude.isEmpty ? null : 'id NOT IN (${List.filled(exclude.length, '?').join(',')})';
+    final args = exclude.isEmpty ? null : exclude.toList();
+    final oldest = await db.query('pending', where: where, whereArgs: args, orderBy: 'position ASC', limit: 1);
+    if (oldest.isEmpty || limit == 1) {
+      return oldest.map((row) => Map<String, Object?>.from(jsonDecode(row['payload'] as String) as Map)).toList();
+    }
+    final excluded = {...exclude, oldest.first['id'] as String};
+    final newest = await db.query('pending', where: 'id NOT IN (${List.filled(excluded.length, '?').join(',')})', whereArgs: excluded.toList(), orderBy: 'position DESC', limit: limit - 1);
     return [...oldest, ...newest].map((row) => Map<String, Object?>.from(jsonDecode(row['payload'] as String) as Map)).toList();
   }
   @override
@@ -93,6 +105,7 @@ class TelemetryQueue extends ChangeNotifier {
   Timer? _retry;
   int pending = 0;
   String? _retryDetail;
+  bool _preferNewest = true;
   String status = 'Telemetry queue starting…';
 
   void _notify() { if (!_disposed) notifyListeners(); }
@@ -130,26 +143,40 @@ class TelemetryQueue extends ChangeNotifier {
     if (_draining) { _drainRequested = true; return; }
     _draining = true;
     try {
-      while (!_disposed) {
-        final items = await _store.batch(6);
-        if (items.isEmpty) break;
-        final outcomes = await Future.wait(items.map((item) async {
-          try {
-            await _sender.send(item);
-            await _store.remove(item['readingId'] as String);
-            return null;
-          } catch (error) { return error; }
-        }));
-        pending = await _store.count();
-        final failures = outcomes.whereType<Object>().toList();
-        if (failures.isNotEmpty) {
-          final rejected = failures.whereType<TelemetryRejectedException>();
-          if (rejected.isNotEmpty) throw rejected.first;
-          throw failures.first;
+      final inFlight = <String, Future<Object?>>{};
+      Object? failure;
+      while (!_disposed && (failure == null || inFlight.isNotEmpty)) {
+        if (failure == null && inFlight.length < 6) {
+          final slots = 6 - inFlight.length;
+          final candidates = await _store.batch(slots == 1 ? 2 : slots, exclude: inFlight.keys.toSet());
+          final items = slots == 1 && candidates.length > 1
+              ? [_preferNewest ? candidates.last : candidates.first]
+              : candidates.take(slots).toList();
+          if (slots == 1 && candidates.length > 1) _preferNewest = !_preferNewest;
+          for (final item in items) {
+            final id = item['readingId'] as String;
+            inFlight[id] = () async {
+              try {
+                await _sender.send(item);
+                await _store.remove(id);
+                return null;
+              } catch (error) { return error; }
+            }();
+          }
         }
-        status = pending == 0 ? 'Telemetry uploaded.' : '$pending telemetry readings pending.';
-        _notify();
+        if (inFlight.isEmpty) break;
+        final completed = await Future.any(inFlight.entries.map((entry) async => (entry.key, await entry.value)));
+        inFlight.remove(completed.$1);
+        final error = completed.$2;
+        if (error != null && (failure == null || error is TelemetryRejectedException)) failure = error;
+        pending = await _store.count();
+        if (failure == null) {
+          status = pending == 0 ? 'Telemetry uploaded.' : '$pending telemetry readings pending.';
+          _notify();
+        }
       }
+      if (failure != null) throw failure;
+
     } on TelemetryRejectedException catch (error) {
       _blocked = true;
       status = 'Telemetry rejected; $pending retained. ${error.message}';
