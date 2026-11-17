@@ -106,4 +106,4 @@ $('#refreshButton').addEventListener('click', loadDashboard); $('#ambulanceSelec
 $('#findAmbulance').addEventListener('submit', (event) => { event.preventDefault(); state.ambulanceId = $('#ambulanceIdInput').value.trim(); if (!state.ambulanceId) return; state.trip = null; state.locationRevision++; state.observationRevision++; renderLocation(null); setObservations([]); loadDashboard(); });
 window.addEventListener('resize', () => drawChart(state.readings));
 loadDashboard(); state.polling = setInterval(loadDashboard, 30000);
-setInterval(() => { if (state.location) renderLocation(state.location); renderLatest(); }, 10000);
+setInterval(() => { if (state.location) renderLocation(state.location); renderLatest(); }, 1000);
