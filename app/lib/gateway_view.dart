@@ -451,9 +451,11 @@ class GatewayView extends StatelessWidget {
                     color: colors.primary,
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    'GPS details',
-                    style: Theme.of(context).textTheme.titleSmall,
+                  Expanded(
+                    child: Text(
+                      'GPS details',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
                   ),
                 ],
               ),
