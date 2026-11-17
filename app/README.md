@@ -99,6 +99,13 @@ For the Android emulator, use `10.0.2.2` as the HTTP server host. Never put
 production credentials into build-time defines: they can be extracted from the
 app binary. Local HTTP trip/GPS traffic is unencrypted; production requires
 HTTPS, provisioned device-specific credentials, and server-side authorization.
+When cloud API access control is enabled, also supply
+`--dart-define=GATEWAY_API_TOKEN=YOUR_GATEWAY_TOKEN` using the same value as the
+cloud's `GATEWAY_API_TOKEN`. This credential is sent with trip, location, and
+trip-end recovery requests. Leave cloud access control disabled until the
+dashboard is also configured to authenticate; avoid putting real secrets in
+shell history or version-controlled files. Build-time tokens are for this demo
+only and must be protected by HTTPS in transit.
 MQTT requires `mqtts://` and uses normal certificate verification. Retries run
 while the app is open. The dashboard must run the device-observation version
 from the `dashboard` branch.

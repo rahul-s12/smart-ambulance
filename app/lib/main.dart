@@ -97,6 +97,7 @@ class _GatewayPageState extends State<GatewayPage> {
   final _locationUpload = LocationUploadController(
     CloudLocationApi(
       baseUrl: const String.fromEnvironment('CLOUD_API_BASE_URL'),
+      gatewayToken: const String.fromEnvironment('GATEWAY_API_TOKEN'),
     ),
   );
   StreamSubscription<List<ScanResult>>? _scanSubscription;
@@ -191,6 +192,7 @@ class _GatewayPageState extends State<GatewayPage> {
 
   bool _isHealthSensor(ScanResult result) =>
       result.advertisementData.serviceUuids.contains(_healthService) ||
+      result.advertisementData.advName == 'Smart_Ambulance' ||
       result.device.platformName == 'Smart_Ambulance';
 
   Future<bool> _requestPermissions() async {
@@ -318,7 +320,6 @@ class _GatewayPageState extends State<GatewayPage> {
         _status = 'Scanning for Generic Health Sensor Service…';
       });
       await FlutterBluePlus.startScan(
-        withServices: [_healthService],
         timeout: const Duration(seconds: 10),
       );
       // startScan completes when scanning starts; observe the actual scan end.

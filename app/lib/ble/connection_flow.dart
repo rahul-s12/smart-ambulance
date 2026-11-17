@@ -1,8 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
-/// Retries transient Android GATT failures during connection or service setup.
+/// Retries a transient connection or service-setup failure once.
 Future<void> connectWithTransientRetry({
   required Future<void> Function() connect,
   required Future<void> Function() disconnect,
@@ -11,15 +12,19 @@ Future<void> connectWithTransientRetry({
 }) async {
   try {
     await connect();
-  } on FlutterBluePlusException catch (error) {
-    if (error.platform != ErrorPlatform.android ||
-        !{
-          'connect',
-          'discoverServices',
-          'setNotifyValue',
-        }.contains(error.function) ||
-        !{8, 62, 133}.contains(error.code) ||
-        !canRetry()) {
+  } catch (error) {
+    final androidGattFailure = error is FlutterBluePlusException &&
+        error.platform == ErrorPlatform.android &&
+        {'connect', 'discoverServices', 'setNotifyValue'}.contains(error.function) &&
+        {8, 62, 133}.contains(error.code);
+    final disconnectedDuringSetup = error is FlutterBluePlusException &&
+        error.platform == ErrorPlatform.fbp &&
+        {'discoverServices', 'setNotifyValue'}.contains(error.function) &&
+        error.code == FbpErrorCode.deviceIsDisconnected.index;
+    final nativeDisconnected = error is PlatformException &&
+        {'discoverServices', 'setNotifyValue'}.contains(error.code) &&
+        (error.message?.toLowerCase().contains('device is disconnected') ?? false);
+    if ((!androidGattFailure && !disconnectedDuringSetup && !nativeDisconnected) || !canRetry()) {
       rethrow;
     }
     onRetry?.call();
