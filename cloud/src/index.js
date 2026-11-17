@@ -18,6 +18,8 @@ const config = {
   ipFamily: Number(process.env.MONGODB_IP_FAMILY ?? 4),
   osrmBaseUrl: process.env.OSRM_BASE_URL,
   telemetryToken: process.env.TELEMETRY_INGEST_TOKEN,
+  gatewayApiToken: process.env.GATEWAY_API_TOKEN,
+  dashboardApiToken: process.env.DASHBOARD_API_TOKEN,
   mqttUrl: process.env.MQTT_URL,
   mqttUsername: process.env.MQTT_USERNAME,
   mqttPassword: process.env.MQTT_PASSWORD,
@@ -37,13 +39,14 @@ const store = new ResilientTelemetryStore({
 await store.connect();
 const routeService = createOsrmRouteService({ baseUrl: config.osrmBaseUrl });
 let mqttIngestion;
-const { server, ingestObservation } = createApi({ store, routeService, telemetryToken: config.telemetryToken, mqttStatus: () => ({ configured: Boolean(mqttIngestion), connected: mqttIngestion?.state.connected ?? false, subscribed: mqttIngestion?.state.subscribed ?? false }) });
+const { server, ingestObservation } = createApi({ store, routeService, telemetryToken: config.telemetryToken, gatewayApiToken: config.gatewayApiToken, dashboardApiToken: config.dashboardApiToken, mqttStatus: () => ({ configured: Boolean(mqttIngestion), connected: mqttIngestion?.state.connected ?? false, subscribed: mqttIngestion?.state.subscribed ?? false }) });
 if (config.mqttUrl) {
   mqttIngestion = createMqttIngestion({ url: config.mqttUrl, username: config.mqttUsername, password: config.mqttPassword, allowInsecure: config.mqttAllowInsecure, ingest: ingestObservation });
 }
 await new Promise((resolve) => server.listen(config.port, resolve));
 setInterval(() => { void store.reconnect(); }, 15000).unref();
 console.log(`Smart Ambulance backend running at http://localhost:${config.port} using ${store.storage}; OSRM routing is ${routeService.enabled ? 'enabled' : 'disabled'}.`);
+if (!config.gatewayApiToken && !config.dashboardApiToken) console.warn('API access control is disabled for local development.');
 
 const stop = async () => {
   if (mqttIngestion) await mqttIngestion.close();

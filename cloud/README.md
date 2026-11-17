@@ -39,7 +39,18 @@ The former `/api/telemetry`, `/latest`, and `/readings` simulator endpoints have
 
 ## BLE device observation ingestion
 
-The separate `POST /api/device-observations` endpoint is a foundation for the phone gateway. It is disabled unless `TELEMETRY_INGEST_TOKEN` is configured. Send the token in `Authorization: Bearer <token>`. Use a long, randomly generated secret and HTTPS in deployment; the single shared token is a development integration mechanism, not per-device identity or authorization. The existing GPS/trip and dashboard endpoints are not protected by this token.
+The separate `POST /api/device-observations` endpoint is a foundation for the phone gateway. It is disabled unless `TELEMETRY_INGEST_TOKEN` is configured. Send the token in `Authorization: Bearer <token>`. Use a long, randomly generated secret and HTTPS in deployment; the single shared token is a development integration mechanism, not per-device identity or authorization.
+
+### Staged API access control
+
+The backend supports two separate bearer tokens for the other API endpoints:
+
+- `GATEWAY_API_TOKEN`: start and end trips, submit GPS, and read location/trip state for recovery.
+- `DASHBOARD_API_TOKEN`: read ambulance lists, trip/location and observation history, and subscribe to `/api/stream`.
+
+Set both to distinct, long random values in `.env` only after the phone and dashboard have been updated to send their respective `Authorization: Bearer ...` header. Never commit tokens. If just one is set or both are identical, the backend refuses to start. With both unset, access control is disabled for local development; `/health` reports `apiAccess.enabled` and startup logs a warning. `/health` remains public, and MQTT authorization remains controlled by the broker's credentials and ACLs.
+
+This is a shared-secret prototype, not user login or per-ambulance authorization. Existing app and dashboard versions do not send these credentials yet, and the dashboard proxy itself has no user authentication. Use HTTPS to protect tokens and data in transit; local HTTP does not encrypt them. Do not use real patient data with this development setup.
 
 Send one JSON record per BLE observation, using a stable `readingId` on retries:
 
