@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io' show Platform;
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
@@ -9,6 +8,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'gateway_view.dart';
 import 'app_theme.dart';
 import 'ble/connection_flow.dart';
+import 'observations/simulated_esp32_adapter.dart';
 import 'location/location_tracker.dart';
 import 'location/location_upload.dart';
 import 'trip/trip_controller.dart';
@@ -18,10 +18,6 @@ import 'telemetry/mqtt_observation_sender.dart';
 final _healthService = Guid('1840');
 final _liveObservations = Guid('2B8B');
 final _controlPoint = Guid('2BF4');
-
-const _heartRateCode = 0x0002481A;
-const _spo2Code = 0x00024BB8;
-const _temperatureCode = 0x00024A00;
 
 void main() => runApp(const SmartAmbulanceApp());
 
@@ -77,6 +73,7 @@ class GatewayPage extends StatefulWidget {
 
 class _GatewayPageState extends State<GatewayPage> {
   final _devices = <ScanResult>[];
+  final _sensorAdapter = const SimulatedEsp32Adapter();
   final _locationTracker = LocationTracker();
   final _tripController = TripController();
   final _telemetryQueue = TelemetryQueue(
@@ -592,17 +589,8 @@ class _GatewayPageState extends State<GatewayPage> {
         !_healthReady) {
       return;
     }
-    final code = _uint32(frame, 6);
-    final mantissa = _int24(frame, 12);
-    final exponent = frame[15] > 127 ? frame[15] - 256 : frame[15];
-    final value = mantissa * math.pow(10, exponent);
-    final metric = switch (code) {
-      _heartRateCode => ('heartRateBpm', 'bpm'),
-      _spo2Code => ('spo2Percent', 'percent'),
-      _temperatureCode => ('temperatureC', 'celsius'),
-      _ => null,
-    };
-    if (metric == null || !value.isFinite) return;
+    final reading = _sensorAdapter.decode(frame, receivedAt: DateTime.now());
+    if (reading == null) return;
     final trip = _tripController.activeTrip;
     final tripId = _locationUpload.activeTripId;
     final deviceId = _device?.remoteId.str;
@@ -611,10 +599,7 @@ class _GatewayPageState extends State<GatewayPage> {
         ambulanceId: trip.configuration.ambulanceId,
         tripId: tripId,
         deviceId: deviceId,
-        metric: metric.$1,
-        value: value.toDouble(),
-        unit: metric.$2,
-        observedAt: DateTime.now(),
+        reading: reading,
       );
     }
     setState(() {
@@ -628,18 +613,6 @@ class _GatewayPageState extends State<GatewayPage> {
     _healthReady = false;
     _lastObservationAt = null;
     _pendingCommand = null;
-  }
-
-  int _uint32(List<int> data, int offset) =>
-      data[offset] |
-      (data[offset + 1] << 8) |
-      (data[offset + 2] << 16) |
-      (data[offset + 3] << 24);
-
-  int _int24(List<int> data, int offset) {
-    final value =
-        data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16);
-    return value & 0x800000 == 0 ? value : value - 0x1000000;
   }
 
   @override

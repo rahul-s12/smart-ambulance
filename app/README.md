@@ -30,7 +30,7 @@ An Android Flutter project is present. The driver interface connects to the ESP3
 - connects to `Smart_Ambulance`, discovers `0x2B8B` and `0x2BF4`, and enables their notification / indication subscriptions;
 - sends `0x01` to start telemetry and `0x02` to stop it; and
 - decodes ESP32 heart-rate, SpO2, and temperature observations for cloud upload; driver screens do not show vital values.
-- includes foreground phone-GPS tracking, displaying latitude, longitude, accuracy, speed when available.
+- includes phone-GPS tracking, displaying latitude, longitude, accuracy, speed when available.
 - includes assigned-hospital selection using a configured ambulance ID. The
   demo destination is General Hospital Yelahanka, using an approximate hospital
   location; its ambulance entrance must be verified before real-world use.
@@ -72,6 +72,15 @@ replace older pending ones. Ending the trip discards the pending location and
 stops GPS upload. This does not record a complete offline journey history.
 
 ## BLE telemetry upload
+
+The current demo frames are decoded by `lib/observations/simulated_esp32_adapter.dart`
+into the common `SensorObservation` format in `lib/observations/`. The adapter
+explicitly identifies the data as simulated, and its timestamp is the phone's
+reception time. The queue preserves that flag and timestamp in its existing
+payload. The BLE transport and cloud schema remain specific to the current demo;
+the adapter interface alone does not add support for a medical instrument.
+Future devices need their own verified decoder, source metadata, timestamp and
+quality handling, and any necessary cloud/dashboard schema changes before use.
 
 The phone queues individual BLE observations in SQLite and removes them only
 after the cloud returns a matching durable acknowledgement. Pending observations
@@ -130,7 +139,27 @@ does not claim that readings are arriving. Disconnecting the sensor keeps the
 trip and GPS running; use Reconnect to find it again. Once reconnected, telemetry
 resumes automatically. Ending a trip stops new observation collection and GPS;
 already queued observations still drain to the cloud. These retries operate
-while the app is open, not as a background service.
+while the Flutter app process remains running.
+
+## Android trip tracking in the background
+
+When location tracking starts during a trip, Android runs the geolocator
+location foreground service with an ongoing **Smart Ambulance trip active**
+notification and a wake lock. The phone can continue processing GPS, connected
+BLE observations and upload retries when the screen is locked or another app is
+open, as long as Android keeps the Flutter app process alive. The notification
+and wake lock stop when location tracking stops at the end of a trip. Android
+13+ asks for notification permission; allow it to see the notification in the
+notification drawer. If notifications are denied, Android still shows the
+foreground service in its active-apps system interface.
+
+This does not implement a separate background Flutter engine or automatic BLE
+reconnection. Swiping the app away, force-stopping it, restarting the phone, or
+Android killing its process can stop telemetry and uploads. Reopen the app and
+reconnect the device; the saved active trip can then be restored. The location
+service also needs location permission and enabled GPS; if it cannot start,
+background BLE/upload continuity is not provided. Phone-vendor power management
+and connectivity can affect operation, so verify on the actual device.
 
 The ambulance identity is configured with `--dart-define=AMBULANCE_ID=AMB-001`.
 The existing demo default remains `SIM-AMB-001`; hospital selection is the only

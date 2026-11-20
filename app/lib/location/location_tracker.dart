@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import 'speed_filter.dart';
 
@@ -36,10 +38,7 @@ class AmbulanceLocation {
   final double? speedMetersPerSecond;
 }
 
-/// Owns foreground location tracking for the gateway screen.
-///
-/// Background tracking and uploads are intentionally deferred until trips and
-/// the cloud endpoint are implemented.
+/// Tracks location during a trip, including while the Android app is in the background.
 class LocationTracker extends ChangeNotifier {
   StreamSubscription<Position>? _positionSubscription;
   final _speedFilter = SpeedFilter();
@@ -75,15 +74,33 @@ class LocationTracker extends ChangeNotifier {
         return;
       }
 
-      const settings = LocationSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: 10,
-      );
+      if (Platform.isAndroid) {
+        // On Android 13+ the user may deny notifications; Android still runs
+        // the service but shows it in the system's active-apps view instead.
+        await Permission.notification.request();
+      }
+      final LocationSettings settings = Platform.isAndroid
+          ? AndroidSettings(
+              accuracy: LocationAccuracy.high,
+              distanceFilter: 10,
+              foregroundNotificationConfig: const ForegroundNotificationConfig(
+                notificationTitle: 'Smart Ambulance trip active',
+                notificationText:
+                    'Location tracking is running during your trip.',
+                notificationChannelName: 'Active trip',
+                enableWakeLock: true,
+                setOngoing: true,
+              ),
+            )
+          : const LocationSettings(
+              accuracy: LocationAccuracy.high,
+              distanceFilter: 10,
+            );
       status = 'Finding your location…';
       notifyListeners();
       _positionSubscription = Geolocator.getPositionStream(
         locationSettings: settings,
-      ).listen(_setPosition, onError: _setError);
+      ).listen(_setPosition, onError: _setError, cancelOnError: true);
     } catch (_) {
       status = 'Could not get location. Check Location and app permission.';
       notifyListeners();
