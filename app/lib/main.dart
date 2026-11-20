@@ -14,10 +14,41 @@ import 'location/location_upload.dart';
 import 'trip/trip_controller.dart';
 import 'telemetry/telemetry_queue.dart';
 import 'telemetry/mqtt_observation_sender.dart';
+import 'telemetry/coap_observation_sender.dart';
+import 'telemetry/fallback_observation_sender.dart';
 
 final _healthService = Guid('1840');
 final _liveObservations = Guid('2B8B');
 final _controlPoint = Guid('2BF4');
+
+ObservationSender _createObservationSender() {
+  if (const String.fromEnvironment(
+        'TELEMETRY_TRANSPORT',
+        defaultValue: 'mqtt',
+      ) ==
+      'http') {
+    return CloudObservationSender(
+      baseUrl: const String.fromEnvironment('CLOUD_API_BASE_URL'),
+      token: const String.fromEnvironment('TELEMETRY_INGEST_TOKEN'),
+    );
+  }
+  final mqtt = MqttObservationSender(
+    url: const String.fromEnvironment('MQTT_URL'),
+    username: const String.fromEnvironment('MQTT_USERNAME'),
+    password: const String.fromEnvironment('MQTT_PASSWORD'),
+    gatewayId: const String.fromEnvironment('MQTT_GATEWAY_ID'),
+  );
+  if (!const bool.fromEnvironment('COAP_DEMO_INSECURE')) return mqtt;
+  return FallbackObservationSender(
+    mqtt,
+    CoapObservationSender(
+      url: const String.fromEnvironment('COAP_URL'),
+      token: const String.fromEnvironment('COAP_INGEST_TOKEN'),
+    ),
+    onTransportChanged: (transport) =>
+        debugPrint('Telemetry transport: $transport'),
+  );
+}
 
 void main() => runApp(const SmartAmbulanceApp());
 
@@ -78,18 +109,7 @@ class _GatewayPageState extends State<GatewayPage> {
   final _tripController = TripController();
   final _telemetryQueue = TelemetryQueue(
     SqliteObservationStore(),
-    const String.fromEnvironment('TELEMETRY_TRANSPORT', defaultValue: 'mqtt') ==
-            'http'
-        ? CloudObservationSender(
-            baseUrl: const String.fromEnvironment('CLOUD_API_BASE_URL'),
-            token: const String.fromEnvironment('TELEMETRY_INGEST_TOKEN'),
-          )
-        : MqttObservationSender(
-            url: const String.fromEnvironment('MQTT_URL'),
-            username: const String.fromEnvironment('MQTT_USERNAME'),
-            password: const String.fromEnvironment('MQTT_PASSWORD'),
-            gatewayId: const String.fromEnvironment('MQTT_GATEWAY_ID'),
-          ),
+    _createObservationSender(),
   );
   final _locationUpload = LocationUploadController(
     CloudLocationApi(
@@ -316,9 +336,7 @@ class _GatewayPageState extends State<GatewayPage> {
         _scanning = true;
         _status = 'Scanning for Generic Health Sensor Service…';
       });
-      await FlutterBluePlus.startScan(
-        timeout: const Duration(seconds: 10),
-      );
+      await FlutterBluePlus.startScan(timeout: const Duration(seconds: 10));
       // startScan completes when scanning starts; observe the actual scan end.
       await FlutterBluePlus.isScanning.firstWhere((active) => !active);
       if (mounted && !_connecting) {

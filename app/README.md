@@ -121,7 +121,35 @@ from the `dashboard` branch.
 
 For development only, `--dart-define=TELEMETRY_TRANSPORT=http` selects the
 previous HTTP uploader; also supply `CLOUD_API_BASE_URL` and the matching
-`TELEMETRY_INGEST_TOKEN`. No automatic transport fallback is enabled.
+`TELEMETRY_INGEST_TOKEN`. Automatic CoAP fallback is disabled by default.
+
+### CoAP fallback for an isolated demo
+
+With the cloud's CoAP demo receiver explicitly enabled and reachable over UDP,
+append these defines to the existing MQTT/cloud `flutter run` command:
+
+```text
+--dart-define=COAP_DEMO_INSECURE=true
+--dart-define=COAP_URL=coap://YOUR_PRIVATE_LAN_IP:5683
+--dart-define=COAP_INGEST_TOKEN=YOUR_COAP_DEMO_TOKEN
+```
+
+Use the computer's private IPv4 address rather than `localhost` on the phone,
+and the same separate demo token as the cloud's `COAP_INGEST_TOKEN`. The cloud
+receiver must bind a reachable interface and the network/firewall must allow
+UDP. Use an isolated trusted network; this fallback only accepts simulated BLE
+readings. Plain CoAP exposes the token and data and cannot authenticate the
+acknowledgement, so do not use it for real patient data or production. Only
+private IPv4 or loopback destinations are accepted. The simulated flag comes
+from the gateway and is not independently verified.
+
+MQTT is attempted first. On failure, the app tries CoAP and probes MQTT again
+after 30 seconds while new readings are available. Both failure paths retain
+the queue; confirmed permanent rejections are not automatically downgraded.
+Each successful transport must return the matching reading ID and a durable
+storage confirmation. Transport changes are logged as `Telemetry transport:`
+in the Flutter console. CoAP neither replaces offline queuing nor works without
+a network path to the receiver.
 
 
 ## Minimal driver interface
