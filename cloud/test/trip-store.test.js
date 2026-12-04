@@ -18,7 +18,7 @@ test('Mongo trip start preserves the active trip after a unique-index race', asy
   await store.close();
 });
 
-test('resilient store returns and mirrors the primary active trip on retry', async () => {
+test('resilient store returns the primary active trip on retry', async () => {
   const active = { ambulanceId: 'AMB-1', tripId: 'existing', status: 'active' };
   const primary = { async startOrGetActiveTrip() { return active; } };
   const fallback = new InMemoryTelemetryStore();
@@ -26,5 +26,5 @@ test('resilient store returns and mirrors the primary active trip on retry', asy
   store.primaryAvailable = true;
   const result = await store.startOrGetActiveTrip({ ambulanceId: 'AMB-1', tripId: 'new', status: 'active' });
   assert.deepEqual(result, active);
-  assert.deepEqual(await fallback.tripState('AMB-1'), active);
+  assert.equal(await fallback.tripState('AMB-1'), null);
 });

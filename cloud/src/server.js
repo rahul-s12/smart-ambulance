@@ -4,6 +4,7 @@ import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import { createLocationRecord, validateLocationUpdate } from './location.js';
 import { createRouteCache } from './routing.js';
 import { createObservationIngestion } from './ingestion.js';
+import { StorageUnavailableError } from './store.js';
 
 const json = (response, status, body) => {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -136,6 +137,7 @@ export function createApi({ store, routeService, routeTimeoutMs, telemetryToken,
       return json(response, 404, { error: 'Not found' });
     } catch (error) {
       if (error instanceof SyntaxError) return json(response, 400, { error: 'Body must be valid JSON' });
+      if (error instanceof StorageUnavailableError) return json(response, 503, { error: 'Durable storage unavailable. Please retry.' });
       console.error(error);
       return json(response, 500, { error: 'Internal server error' });
     }

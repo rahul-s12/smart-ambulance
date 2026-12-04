@@ -42,7 +42,7 @@ Training and evaluation code may be placed in this existing folder when that wor
 2. Copy `.env.example` to `.env` and add your own `MONGODB_URI`.
 3. Run `npm start`.
 
-The service starts at `http://localhost:3000` unless `PORT` is changed. If Atlas is unavailable, it runs in `memory-fallback` mode and retries MongoDB every 15 seconds. The `/health` response reports `storage: "memory-fallback"`; GPS/trip fallback is not durable and device observations cannot be accepted or read until MongoDB reconnects.
+The service starts at `http://localhost:3000` unless `PORT` is changed. If Atlas is unavailable, it runs in `memory-fallback` mode and retries MongoDB every 15 seconds. The `/health` response reports `storage: "memory-fallback"`; Trip and GPS writes and current trip reads return HTTP 503 until MongoDB reconnects; device observations also cannot be accepted or read. The phone must retry unconfirmed updates.
 
 If Node reports `querySrv ECONNREFUSED` while using a `mongodb+srv://` URI, set `MONGODB_DNS_SERVER=1.1.1.1` in `.env`. This bypasses a local DNS resolver that rejects the Atlas SRV lookup; it does not route database traffic through Cloudflare.
 
