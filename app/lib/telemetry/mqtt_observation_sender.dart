@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:mqtt_client/mqtt_client.dart';
@@ -13,17 +14,51 @@ class MqttObservationSender implements ObservationSender {
   final String url, username, password, gatewayId;
   final MqttServerClient Function(String, String, int) _clientFactory;
   MqttServerClient? _client;
+  Zone? _clientZone;
   Future<void>? _connecting;
   StreamSubscription<List<MqttReceivedMessage<MqttMessage>>>? _updates;
   Completer<void>? _subscribed;
   final _acks = <String, Completer<Map<String, dynamic>>>{};
   bool _closed = false;
+  int _connectionGeneration = 0;
 
   String get _root => 'smart-ambulance/v1/gateways/$gatewayId';
 
   Future<void> _connect() {
     if (_client?.connectionStatus?.state == MqttConnectionState.connected && _connecting == null) return Future.value();
-    return _connecting ??= _open().whenComplete(() => _connecting = null);
+    if (_connecting != null) return _connecting!;
+    final generation = ++_connectionGeneration;
+    final parentZone = Zone.current;
+    // mqtt_client can emit socket-close errors from asynchronous callbacks
+    // outside the Future returned by connect/send. Keep that library's socket
+    // callbacks in a narrow zone so network failures reach pending sends.
+    final connection = Completer<void>();
+    runZonedGuarded<void>(
+      () {
+        _open().then((_) => connection.complete(), onError: (Object error, StackTrace stack) {
+          connection.completeError(error, stack);
+        });
+      },
+      (error, stack) {
+        if (error is SocketException) {
+          if (generation == _connectionGeneration && !_closed) {
+            _failPending(error, stack);
+            unawaited(_disconnect().catchError((Object _) {}));
+          }
+        } else {
+          parentZone.handleUncaughtError(error, stack);
+        }
+      },
+    );
+    return _connecting = connection.future.whenComplete(() => _connecting = null);
+  }
+
+  void _failPending(Object error, [StackTrace? stack]) {
+    final subscription = _subscribed;
+    if (subscription != null && !subscription.isCompleted) subscription.completeError(error, stack);
+    for (final pending in _acks.values.toList()) {
+      if (!pending.isCompleted) pending.completeError(error, stack);
+    }
   }
 
   Future<void> _open() async {
@@ -38,17 +73,14 @@ class MqttObservationSender implements ObservationSender {
     final clientId = 'sa_${List.generate(12, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
     final client = _clientFactory(uri.host, clientId, uri.hasPort ? uri.port : 8883);
     _client = client;
+    _clientZone = Zone.current;
     client.secure = true;
     client.keepAlivePeriod = 30;
     client.connectTimeoutPeriod = 10000;
     client.setProtocolV311();
     client.connectionMessage = MqttConnectMessage().withClientIdentifier(clientId).startClean();
     client.onDisconnected = () {
-      final subscription = _subscribed;
-      if (subscription != null && !subscription.isCompleted) subscription.completeError(StateError('MQTT disconnected before subscription.'));
-      for (final pending in _acks.values) {
-        if (!pending.isCompleted) pending.completeError(StateError('MQTT disconnected before acknowledgement.'));
-      }
+      _failPending(StateError('MQTT disconnected before acknowledgement.'));
     };
     client.onSubscribed = (topic) {
       if (topic == '$_root/acknowledgements' && _subscribed != null && !_subscribed!.isCompleted) _subscribed!.complete();
@@ -59,8 +91,12 @@ class MqttObservationSender implements ObservationSender {
     try {
       await client.connect(username, password).timeout(const Duration(seconds: 15));
       if (_closed || client.connectionStatus?.state != MqttConnectionState.connected) throw StateError('MQTT connection failed.');
-      _updates = client.updates!.listen(_onMessages);
+      _updates = client.updates!.listen(_onMessages, onError: (Object error, StackTrace stack) {
+        _failPending(error, stack);
+        unawaited(_disconnect().catchError((Object _) {}));
+      });
       _subscribed = Completer<void>();
+      _subscribed!.future.ignore();
       final subscription = client.subscribe('$_root/acknowledgements', MqttQos.atLeastOnce);
       if (subscription == null) throw StateError('Could not subscribe to MQTT acknowledgements.');
       await _subscribed!.future.timeout(const Duration(seconds: 10));
@@ -97,6 +133,7 @@ class MqttObservationSender implements ObservationSender {
     if (id is! String || id.isEmpty) throw const FormatException('Missing reading ID.');
     if (_acks.containsKey(id)) throw StateError('Reading is already awaiting acknowledgement.');
     final ack = Completer<Map<String, dynamic>>();
+    ack.future.ignore();
     _acks[id] = ack;
     try {
       final payload = MqttClientPayloadBuilder()..addUTF8String(jsonEncode(observation));
@@ -115,12 +152,18 @@ class MqttObservationSender implements ObservationSender {
   }
 
   Future<void> _disconnect() async {
-    await _updates?.cancel();
+    final updates = _updates;
     _updates = null;
     final client = _client;
     _client = null;
+    final clientZone = _clientZone;
+    _clientZone = null;
     client?.onDisconnected = null;
-    client?.disconnect();
+    await updates?.cancel();
+    if (client != null) {
+      if (clientZone != null) { clientZone.runGuarded(client.disconnect); }
+      else { client.disconnect(); }
+    }
   }
 
   @override

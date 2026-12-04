@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mqtt_client/mqtt_client.dart';
 import 'package:mqtt_client/mqtt_server_client.dart';
@@ -12,12 +13,15 @@ class FakeMqttClient extends MqttServerClient {
   final messages = StreamController<List<MqttReceivedMessage<MqttMessage>>>.broadcast(sync: true);
   String? publishedTopic;
   Map<String, dynamic>? publishedBody;
+  Zone? connectionZone;
+  bool socketErrorOnDisconnect = false;
   @override
   MqttClientConnectionStatus? get connectionStatus => status;
   @override
   Stream<List<MqttReceivedMessage<MqttMessage>>>? get updates => messages.stream;
   @override
   Future<MqttClientConnectionStatus?> connect([String? username, String? password]) async {
+    connectionZone = Zone.current;
     status.state = MqttConnectionState.connected;
     return status;
   }
@@ -41,10 +45,66 @@ class FakeMqttClient extends MqttServerClient {
     messages.add([MqttReceivedMessage<MqttMessage>(topic, message)]);
   }
   @override
-  void disconnect() { status.state = MqttConnectionState.disconnected; }
+  void disconnect() {
+    status.state = MqttConnectionState.disconnected;
+    if (socketErrorOnDisconnect) {
+      scheduleMicrotask(() => throw const SocketException('connection aborted while closing'));
+    }
+  }
+}
+
+class FailedConnectionClient extends FakeMqttClient {
+  @override
+  Future<MqttClientConnectionStatus?> connect([String? username, String? password]) async {
+    throw const SocketException('broker unavailable');
+  }
 }
 
 void main() {
+  test('connection errors cross the MQTT zone and reach the caller', () async {
+    final client = FailedConnectionClient();
+    final sender = MqttObservationSender(url: 'mqtts://example.com', username: 'user', password: 'secret', gatewayId: 'phone-1', clientFactory: (_, _, _) => client);
+    await expectLater(sender.send({'readingId': 'connect-test'}).timeout(const Duration(seconds: 2)), throwsA(isA<SocketException>()));
+    sender.close();
+    await client.messages.close();
+  });
+  test('socket errors emitted while closing do not escape', () async {
+    final client = FakeMqttClient()..socketErrorOnDisconnect = true;
+    final sender = MqttObservationSender(url: 'mqtts://example.com', username: 'user', password: 'secret', gatewayId: 'phone-1', clientFactory: (_, _, _) => client);
+    final pending = sender.send({'readingId': 'close-test'});
+    await Future<void>.delayed(Duration.zero);
+    client.ack({'readingId': 'close-test', 'status': 'accepted', 'durable': true});
+    await pending;
+    sender.close();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await client.messages.close();
+  });
+  test('asynchronous socket errors fail pending sends without escaping the MQTT zone', () async {
+    final client = FakeMqttClient();
+    final sender = MqttObservationSender(url: 'mqtts://example.com', username: 'user', password: 'secret', gatewayId: 'phone-1', clientFactory: (_, _, _) => client);
+    final pending = sender.send({'readingId': 'r-socket'});
+    final failure = expectLater(pending, throwsA(isA<SocketException>()));
+    final second = sender.send({'readingId': 'r-socket-2'});
+    final secondFailure = expectLater(second, throwsA(isA<SocketException>()));
+    await Future<void>.delayed(Duration.zero);
+    client.connectionZone!.runGuarded(() => throw const SocketException('connection aborted'));
+    await failure;
+    await secondFailure;
+    sender.close();
+    await client.messages.close();
+  });
+
+  test('MQTT update stream errors fail pending sends', () async {
+    final client = FakeMqttClient();
+    final sender = MqttObservationSender(url: 'mqtts://example.com', username: 'user', password: 'secret', gatewayId: 'phone-1', clientFactory: (_, _, _) => client);
+    final pending = sender.send({'readingId': 'r-stream'});
+    final failure = expectLater(pending, throwsA(isA<SocketException>()));
+    await Future<void>.delayed(Duration.zero);
+    client.messages.addError(const SocketException('connection aborted'), StackTrace.current);
+    await failure;
+    sender.close();
+    await client.messages.close();
+  });
   test('requires matching non-retained durable cloud acknowledgement', () async {
     final client = FakeMqttClient();
     final sender = MqttObservationSender(url: 'mqtts://example.com:8883', username: 'user', password: 'secret', gatewayId: 'phone-1', clientFactory: (_, _, _) => client);
