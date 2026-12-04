@@ -70,6 +70,10 @@ During an active trip the latest unsent GPS fix is saved on the phone, retaining
 its capture time across an app restart. The app retries while open; newer fixes
 replace older pending ones. Ending the trip discards the pending location and
 stops GPS upload. This does not record a complete offline journey history.
+Ending a trip clears the displayed GPS fix. For a new trip, cached phone fixes
+captured before that trip started are ignored; the app waits for a new fix.
+On restart, a pending fix saved for the same active trip remains eligible for
+recovery and upload.
 
 ## BLE telemetry upload
 

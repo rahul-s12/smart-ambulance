@@ -228,16 +228,17 @@ class _GatewayPageState extends State<GatewayPage> {
 
   void _onLocationChanged() {
     final location = _locationTracker.latest;
-    if (location != null) _locationUpload.submit(location);
+    final trip = _tripController.activeTrip;
+    if (trip != null &&
+        location != null &&
+        !location.capturedAt.isBefore(trip.startedAt)) {
+      _locationUpload.submit(location);
+    }
     if (mounted) setState(() {});
   }
 
   void _onTripChanged() {
     _locationUpload.setTrip(_tripController.activeTrip);
-    final location = _locationTracker.latest;
-    if (_tripController.isActive && location != null) {
-      _locationUpload.submit(location);
-    }
     if (mounted) setState(() {});
   }
 
@@ -248,7 +249,7 @@ class _GatewayPageState extends State<GatewayPage> {
       if (!mounted || saved == null || saved.endPending) return;
       _tripController.restore(saved.trip);
       _ensureTripTelemetry();
-      await _locationTracker.start();
+      await _locationTracker.start(notBefore: saved.trip.startedAt);
     } catch (_) {
       if (mounted) setState(() => _status = 'Could not restore saved trip.');
     } finally {
@@ -291,7 +292,9 @@ class _GatewayPageState extends State<GatewayPage> {
         }
       }
       _ensureTripTelemetry();
-      await _locationTracker.start();
+      await _locationTracker.start(
+        notBefore: _tripController.activeTrip!.startedAt,
+      );
     } finally {
       if (mounted) setState(() => _tripOperationPending = false);
     }
@@ -641,7 +644,10 @@ class _GatewayPageState extends State<GatewayPage> {
     onThemeChanged: widget.onThemeChanged,
     tripBusy: _tripOperationPending || _locationUpload.endPending,
     telemetryReceiving: _receivingTelemetry,
-    onRetryLocation: () => _locationTracker.start(),
+    onRetryLocation: () {
+      final trip = _tripController.activeTrip;
+      if (trip != null) _locationTracker.start(notBefore: trip.startedAt);
+    },
     scanning: _scanning,
     connecting: _connecting,
     disconnecting: _disconnecting,
