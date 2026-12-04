@@ -32,6 +32,21 @@ export class MongoTelemetryStore {
   async latestLocation(ambulanceId, tripId) { return this.locations.findOne({ ambulanceId, ...(tripId ? { tripId } : {}) }, { sort: { capturedAt: -1 }, projection: { _id: 0 } }); }
   async tripState(ambulanceId) { return this.trips.findOne({ ambulanceId }, { projection: { _id: 0 } }); }
   async startTrip(trip) { await this.trips.replaceOne({ ambulanceId: trip.ambulanceId }, trip, { upsert: true }); return trip; }
+  async startOrGetActiveTrip(trip) {
+    try {
+      return await this.trips.findOneAndUpdate(
+        { ambulanceId: trip.ambulanceId, status: { $ne: 'active' } },
+        { $set: trip, $unset: { endedAt: '' } },
+        { upsert: true, returnDocument: 'after', projection: { _id: 0 } },
+      );
+    } catch (error) {
+      // A unique ambulanceId prevents competing starts from replacing the winner.
+      if (error?.code !== 11000) throw error;
+      const active = await this.tripState(trip.ambulanceId);
+      if (active?.status === 'active') return active;
+      throw error;
+    }
+  }
   async endTrip(ambulanceId, tripId, endedAt) { return this.trips.findOneAndUpdate({ ambulanceId, tripId, status: 'active' }, { $set: { status: 'ended', endedAt } }, { returnDocument: 'after', projection: { _id: 0 } }); }
   async saveDeviceObservation(observation) {
     try { await this.deviceObservations.insertOne({ ...observation, receivedAt: new Date().toISOString() }); return 'created'; }
@@ -56,6 +71,12 @@ export class InMemoryTelemetryStore {
   async latestLocation(ambulanceId, tripId) { return this.locations.filter((item) => item.ambulanceId === ambulanceId && (!tripId || item.tripId === tripId)).sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt))[0] ?? null; }
   async tripState(ambulanceId) { return this.trips.get(ambulanceId) ?? null; }
   async startTrip(trip) { this.trips.set(trip.ambulanceId, trip); return trip; }
+  async startOrGetActiveTrip(trip) {
+    const current = this.trips.get(trip.ambulanceId);
+    if (current?.status === 'active') return current;
+    this.trips.set(trip.ambulanceId, trip);
+    return trip;
+  }
   async endTrip(ambulanceId, tripId, endedAt) { const trip = this.trips.get(ambulanceId); if (!trip || trip.tripId !== tripId || trip.status !== 'active') return null; const ended = { ...trip, status: 'ended', endedAt }; this.trips.set(ambulanceId, ended); return ended; }
 }
 
@@ -64,6 +85,10 @@ export class InMemoryTelemetryStore {
  * retrying MongoDB in the background. The health endpoint always reports
  * which storage is currently serving data.
  */
+export class StorageUnavailableError extends Error {
+  constructor(cause) { super('Durable storage unavailable', { cause }); this.name = 'StorageUnavailableError'; }
+}
+
 export class ResilientTelemetryStore {
   constructor({ primary, fallback, onPrimaryError = console.warn }) {
     this.primary = primary;
@@ -86,10 +111,6 @@ export class ResilientTelemetryStore {
           if (error?.code !== 11000) throw error;
         }
       }
-      for (const location of this.fallback.locations) {
-        await this.primary.locations.updateOne({ locationId: location.locationId }, { $setOnInsert: location }, { upsert: true });
-      }
-      for (const trip of this.fallback.trips.values()) await this.primary.startTrip(trip);
     } catch (error) {
       this.primaryAvailable = false;
       this.reportPrimaryError(error);
@@ -129,21 +150,27 @@ export class ResilientTelemetryStore {
     return this.primaryAvailable ? this.primary.history(ambulanceId, limit) : this.fallback.history(ambulanceId, limit);
   }
 
-  async saveLocation(location) {
-    await this.fallback.saveLocation(location);
-    if (!this.primaryAvailable) return location;
-    try { await this.primary.saveLocation(location); } catch (error) {
+  async durable(operation) {
+    if (!this.primaryAvailable) throw new StorageUnavailableError();
+    try { return await operation(); }
+    catch (error) {
       this.primaryAvailable = false;
       this.reportPrimaryError(error);
+      throw new StorageUnavailableError(error);
     }
-    return location;
+  }
+
+  async saveLocation(location) {
+    return this.durable(() => this.primary.saveLocation(location));
   }
 
   async latestLocation(ambulanceId, tripId) {
-    return this.primaryAvailable ? this.primary.latestLocation(ambulanceId, tripId) : this.fallback.latestLocation(ambulanceId, tripId);
+    return this.durable(() => this.primary.latestLocation(ambulanceId, tripId));
   }
 
-  async tripState(ambulanceId) { return this.primaryAvailable ? this.primary.tripState(ambulanceId) : this.fallback.tripState(ambulanceId); }
+  async tripState(ambulanceId) {
+    return this.durable(() => this.primary.tripState(ambulanceId));
+  }
   async saveDeviceObservation(observation) {
     if (!this.primaryAvailable) throw new Error('Durable telemetry storage unavailable');
     try { return await this.primary.saveDeviceObservation(observation); }
@@ -154,19 +181,13 @@ export class ResilientTelemetryStore {
     return this.primary.deviceHistory(ambulanceId, tripId, limit);
   }
   async startTrip(trip) {
-    await this.fallback.startTrip(trip);
-    if (this.primaryAvailable) try { await this.primary.startTrip(trip); } catch (error) { this.primaryAvailable = false; this.reportPrimaryError(error); }
-    return trip;
+    return this.durable(() => this.primary.startTrip(trip));
+  }
+  async startOrGetActiveTrip(trip) {
+    return this.durable(() => this.primary.startOrGetActiveTrip(trip));
   }
   async endTrip(ambulanceId, tripId, endedAt) {
-    if (this.primaryAvailable) {
-      try {
-        const ended = await this.primary.endTrip(ambulanceId, tripId, endedAt);
-        if (ended) await this.fallback.startTrip(ended);
-        return ended;
-      } catch (error) { this.primaryAvailable = false; this.reportPrimaryError(error); }
-    }
-    return this.fallback.endTrip(ambulanceId, tripId, endedAt);
+    return this.durable(() => this.primary.endTrip(ambulanceId, tripId, endedAt));
   }
 
   reportPrimaryError(error) {

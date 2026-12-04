@@ -39,7 +39,7 @@ if (process.env.MONGODB_DNS_SERVER) {
 const store = new ResilientTelemetryStore({
   primary: new MongoTelemetryStore({ uri: config.uri, databaseName: config.databaseName, family: config.ipFamily }),
   fallback: new InMemoryTelemetryStore(),
-  onPrimaryError: (error) => console.warn(`MongoDB unavailable; serving this test session from memory. Will retry: ${error.message}`),
+  onPrimaryError: (error) => console.warn(`MongoDB unavailable; durable writes and trip state are unavailable. Will retry: ${error.message}`),
 });
 await store.connect();
 const routeService = createOsrmRouteService({ baseUrl: config.osrmBaseUrl });

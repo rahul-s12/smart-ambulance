@@ -4,6 +4,7 @@ import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import { createLocationRecord, validateLocationUpdate } from './location.js';
 import { createRouteCache } from './routing.js';
 import { createObservationIngestion } from './ingestion.js';
+import { StorageUnavailableError } from './store.js';
 
 const json = (response, status, body) => {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -16,7 +17,7 @@ const readJson = async (request) => {
   return JSON.parse(body || '{}');
 };
 
-export function createApi({ store, routeService, telemetryToken, mqttStatus, gatewayApiToken, dashboardApiToken }) {
+export function createApi({ store, routeService, routeTimeoutMs, telemetryToken, mqttStatus, gatewayApiToken, dashboardApiToken }) {
   const accessEnabled = Boolean(gatewayApiToken || dashboardApiToken);
   if (accessEnabled && (!gatewayApiToken || !dashboardApiToken || gatewayApiToken === dashboardApiToken)) {
     throw new Error('Set distinct GATEWAY_API_TOKEN and DASHBOARD_API_TOKEN values, or leave both unset for local development.');
@@ -24,7 +25,7 @@ export function createApi({ store, routeService, telemetryToken, mqttStatus, gat
   const digest = (value) => createHash('sha256').update(value).digest();
   const matchesToken = (provided, expected) => Boolean(provided && expected) && timingSafeEqual(digest(provided), digest(expected));
   const events = new EventEmitter();
-  const routes = createRouteCache({ routeService: routeService ?? { enabled: false } });
+  const routes = createRouteCache({ routeService: routeService ?? { enabled: false }, routeTimeoutMs });
   events.setMaxListeners(0);
   const ingestObservation = createObservationIngestion({ store, onObservation: (observation) => events.emit('deviceObservation', observation) });
   const server = http.createServer(async (request, response) => {
@@ -68,9 +69,11 @@ export function createApi({ store, routeService, telemetryToken, mqttStatus, gat
         const ambulanceId = decodeURIComponent(tripMatch[1]).trim();
         if (!ambulanceId) return json(response, 422, { errors: ['ambulanceId is required.'] });
         if (tripMatch[2] === 'start') {
-          const trip = await store.startTrip({ ambulanceId, tripId: randomUUID(), status: 'active', startedAt: new Date().toISOString() });
-          events.emit('trip', trip);
-          return json(response, 201, { trip });
+          const candidate = { ambulanceId, tripId: randomUUID(), status: 'active', startedAt: new Date().toISOString() };
+          const trip = await store.startOrGetActiveTrip(candidate);
+          const created = trip.tripId === candidate.tripId;
+          if (created) events.emit('trip', trip);
+          return json(response, created ? 201 : 200, { trip });
         }
         const body = await readJson(request);
         if (typeof body.tripId !== 'string' || !body.tripId) return json(response, 422, { errors: ['tripId is required.'] });
@@ -134,6 +137,7 @@ export function createApi({ store, routeService, telemetryToken, mqttStatus, gat
       return json(response, 404, { error: 'Not found' });
     } catch (error) {
       if (error instanceof SyntaxError) return json(response, 400, { error: 'Body must be valid JSON' });
+      if (error instanceof StorageUnavailableError) return json(response, 503, { error: 'Durable storage unavailable. Please retry.' });
       console.error(error);
       return json(response, 500, { error: 'Internal server error' });
     }

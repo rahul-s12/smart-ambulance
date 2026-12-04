@@ -42,14 +42,17 @@ class AmbulanceLocation {
 class LocationTracker extends ChangeNotifier {
   StreamSubscription<Position>? _positionSubscription;
   final _speedFilter = SpeedFilter();
+  DateTime? _notBefore;
 
   AmbulanceLocation? latest;
   String status = 'Location tracking is off.';
 
   bool get isTracking => _positionSubscription != null;
 
-  Future<void> start() async {
+  Future<void> start({required DateTime notBefore}) async {
     if (isTracking) return;
+    _notBefore = notBefore;
+    latest = null;
     _speedFilter.reset();
 
     try {
@@ -110,12 +113,16 @@ class LocationTracker extends ChangeNotifier {
   Future<void> stop() async {
     await _positionSubscription?.cancel();
     _positionSubscription = null;
+    _notBefore = null;
+    latest = null;
     _speedFilter.reset();
     status = 'Location tracking is off.';
     notifyListeners();
   }
 
   void _setPosition(Position position) {
+    final notBefore = _notBefore;
+    if (notBefore == null || position.timestamp.isBefore(notBefore)) return;
     latest = AmbulanceLocation.fromPosition(
       position,
       speedMetersPerSecond: _speedFilter.filter(position.speed),

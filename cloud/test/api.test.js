@@ -80,3 +80,34 @@ test('API rejects incomplete GPS updates', async (t) => {
   const body = await response.json();
   assert.match(body.errors.join(' '), /latitude.*destination/);
 });
+
+test('repeated and concurrent starts reuse the active trip; ending allows a new trip', async (t) => {
+  const store = new InMemoryTelemetryStore();
+  const { server } = createApi({ store });
+  server.listen(0); await once(server, 'listening'); t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}/api/ambulances/AMB-001`;
+  const starts = await Promise.all(Array.from({ length: 5 }, () => fetch(`${base}/trip/start`, { method: 'POST' })));
+  const ids = await Promise.all(starts.map(async (response) => (await response.json()).trip.tripId));
+  assert.equal(new Set(ids).size, 1);
+  assert.equal(starts.filter((response) => response.status === 201).length, 1);
+  assert.equal(starts.filter((response) => response.status === 200).length, 4);
+  const end = await fetch(`${base}/trip/end`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tripId: ids[0] }) });
+  assert.equal(end.status, 200);
+  const next = await fetch(`${base}/trip/start`, { method: 'POST' });
+  assert.equal(next.status, 201);
+  assert.notEqual((await next.json()).trip.tripId, ids[0]);
+});
+
+test('a hung routing service cannot prevent GPS storage', async (t) => {
+  const store = new InMemoryTelemetryStore();
+  const routeService = { enabled: true, route: () => new Promise(() => {}) };
+  const { server } = createApi({ store, routeService, routeTimeoutMs: 30 });
+  server.listen(0); await once(server, 'listening'); t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}/api/ambulances/AMB-001`;
+  const started = await (await fetch(`${base}/trip/start`, { method: 'POST' })).json();
+  const update = { tripId: started.trip.tripId, latitude: 13, longitude: 77, capturedAt: '2026-11-03T10:00:00.000Z', destination: { hospitalName: 'Demo', latitude: 13.1, longitude: 77.1 } };
+  const response = await fetch(`${base}/location`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(update), signal: AbortSignal.timeout(1000) });
+  assert.equal(response.status, 201);
+  assert.equal((await response.json()).location.route, null);
+  assert.equal((await store.latestLocation('AMB-001', started.trip.tripId)).latitude, 13);
+});

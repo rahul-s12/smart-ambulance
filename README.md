@@ -6,12 +6,11 @@ The initial version uses commonly available sensors and generated scenarios to s
 
 ## System flow
 
-1. The ESP32 reads available sensors or generates configured demonstration values.
-2. Firmware displays local readings on an OLED and sends telemetry over BLE using Bluetooth SIG standard GATT services and characteristics, rather than a project-specific custom service.
-3. The phone application receives readings, adds phone GPS when available, and buffers data for upload.
-4. The application uploads through MQTT as the primary transport, with CoAP planned as a fallback. Both require internet connectivity; offline readings remain queued on the phone.
-5. Cloud services validate and store telemetry, process results, and deliver updates to the phone and hospital dashboard.
-6. The hospital dashboard presents readings, their freshness, location, and processing results. Risk prediction and ETA are planned capabilities whose methods and inputs still need to be defined.
+1. The ESP32 demonstration firmware generates simulated observations and sends them over BLE using the Generic Health Sensor Service.
+2. The phone connects over BLE, associates observations with the active trip, tracks GPS and persists telemetry for upload.
+3. The app uses MQTT as its primary telemetry transport. An explicitly enabled, unencrypted CoAP fallback is available only for isolated demonstrations with simulated data; both need a network path. Offline readings remain queued.
+4. The cloud validates and stores observations in MongoDB, returns durable acknowledgements and sends live updates to the dashboard. It uses OSRM for route estimates when configured.
+5. The dashboard displays observations, freshness, trip location and ETA; ending a trip clears its live view. Alerts and predictions are not implemented.
 
 See [the block diagram](block-diagram.png) for the project architecture.
 
@@ -41,15 +40,25 @@ smart-ambulance/
 `-- README.md            Project overview and repository guide
 ```
 
-The component folders are starting points, not initialized applications. Each folder README explains its responsibilities and the steps for using it. No particular backend stack, dashboard framework, or deployment provider has been selected here.
+Each component has its own setup instructions. The current implementation uses Flutter, ESP-IDF, Node.js, MongoDB, EMQX and optional OSRM.
 
 ## Getting started
 
-1. Review the block diagram and the folder responsibilities below.
-2. Use `docs/` to agree on telemetry fields, units, simulation mappings, identifiers, timestamps, and transport behavior before implementing integrations.
-3. Start with one simulated reading through `esp32/`, `app/`, `cloud/`, and `dashboard/`.
-4. Verify reconnection, offline buffering, duplicate handling, and stale-data indicators before expanding the pipeline.
-5. Add component-specific setup and run commands to the corresponding README when implementation files are introduced.
+1. Set up and flash the ESP32 according to [esp32/README.md](esp32/README.md).
+2. Configure MongoDB, EMQX, optional OSRM and API credentials in the ignored `cloud/.env`; start the backend as described in [cloud/README.md](cloud/README.md).
+3. Configure the dashboard credential and start the local dashboard using [dashboard/README.md](dashboard/README.md).
+4. Build and run the phone app using the cloud URL, gateway token and phone MQTT credentials in [app/README.md](app/README.md). The CoAP demo needs additional opt-in configuration on both ends.
+5. Connect the device, start a trip and verify telemetry, location, ETA and trip end. Run the test checklist below before a presentation.
+
+## Verification checklist
+
+- Run `npm test` in `cloud` and `dashboard`, and `flutter test --no-pub` in `app` after installing dependencies.
+- On the phone, confirm BLE connection and that the dashboard shows simulated readings and location for an active trip.
+- With the demo CoAP receiver enabled on a trusted isolated network, interrupt MQTT delivery and verify CoAP fallback and subsequent return to MQTT.
+- Disconnect the phone's network while retaining BLE; restore it and verify the queue drains without older readings replacing new ones.
+- Lock the phone and verify updates continue; reopen it and end the trip, then verify the dashboard clears.
+
+The app currently relies on its Android process remaining alive for background work; force-stop, process termination and reboot recovery are not guaranteed. The hospital destination is approximate demo data. API tokens are shared demo credentials; local HTTP and demo CoAP are not encrypted. Do not use real patient data in this prototype.
 
 ## Component boundaries
 
@@ -70,7 +79,3 @@ The component folders are starting points, not initialized applications. Each fo
 - Keep local acquisition and OLED output independent of cloud availability.
 - Keep credentials and real patient data out of the repository. Use synthetic examples for development.
 - Update the relevant README when setup, responsibilities, or interfaces change.
-
-## Placeholder files
-
-Each component folder includes `.gitkeep` to preserve the intended layout in Git while development is staged. `.gitkeep` has no runtime behavior and is not required once a folder contains tracked files such as its README; it may remain until that component is initialized.
