@@ -30,7 +30,7 @@ An Android Flutter project is present. The driver interface connects to the ESP3
 - connects to `Smart_Ambulance`, discovers `0x2B8B` and `0x2BF4`, and enables their notification / indication subscriptions;
 - sends `0x01` to start telemetry and `0x02` to stop it; and
 - decodes ESP32 heart-rate, SpO2, and temperature observations for cloud upload; driver screens do not show vital values.
-- includes foreground phone-GPS tracking, displaying latitude, longitude, accuracy, speed when available.
+- includes phone-GPS tracking, displaying latitude, longitude, accuracy, speed when available.
 - includes assigned-hospital selection using a configured ambulance ID. The
   demo destination is General Hospital Yelahanka, using an approximate hospital
   location; its ambulance entrance must be verified before real-world use.
@@ -73,6 +73,15 @@ stops GPS upload. This does not record a complete offline journey history.
 
 ## BLE telemetry upload
 
+The current demo frames are decoded by `lib/observations/simulated_esp32_adapter.dart`
+into the common `SensorObservation` format in `lib/observations/`. The adapter
+explicitly identifies the data as simulated, and its timestamp is the phone's
+reception time. The queue preserves that flag and timestamp in its existing
+payload. The BLE transport and cloud schema remain specific to the current demo;
+the adapter interface alone does not add support for a medical instrument.
+Future devices need their own verified decoder, source metadata, timestamp and
+quality handling, and any necessary cloud/dashboard schema changes before use.
+
 The phone queues individual BLE observations in SQLite and removes them only
 after the cloud returns a matching durable acknowledgement. Pending observations
 survive app restarts and continue retrying while the app is open, including
@@ -99,13 +108,48 @@ For the Android emulator, use `10.0.2.2` as the HTTP server host. Never put
 production credentials into build-time defines: they can be extracted from the
 app binary. Local HTTP trip/GPS traffic is unencrypted; production requires
 HTTPS, provisioned device-specific credentials, and server-side authorization.
+When cloud API access control is enabled, also supply
+`--dart-define=GATEWAY_API_TOKEN=YOUR_GATEWAY_TOKEN` using the same value as the
+cloud's `GATEWAY_API_TOKEN`. This credential is sent with trip, location, and
+trip-end recovery requests. Leave cloud access control disabled until the
+dashboard is also configured to authenticate; avoid putting real secrets in
+shell history or version-controlled files. Build-time tokens are for this demo
+only and must be protected by HTTPS in transit.
 MQTT requires `mqtts://` and uses normal certificate verification. Retries run
 while the app is open. The dashboard must run the device-observation version
 from the `dashboard` branch.
 
 For development only, `--dart-define=TELEMETRY_TRANSPORT=http` selects the
 previous HTTP uploader; also supply `CLOUD_API_BASE_URL` and the matching
-`TELEMETRY_INGEST_TOKEN`. No automatic transport fallback is enabled.
+`TELEMETRY_INGEST_TOKEN`. Automatic CoAP fallback is disabled by default.
+
+### CoAP fallback for an isolated demo
+
+With the cloud's CoAP demo receiver explicitly enabled and reachable over UDP,
+append these defines to the existing MQTT/cloud `flutter run` command:
+
+```text
+--dart-define=COAP_DEMO_INSECURE=true
+--dart-define=COAP_URL=coap://YOUR_PRIVATE_LAN_IP:5683
+--dart-define=COAP_INGEST_TOKEN=YOUR_COAP_DEMO_TOKEN
+```
+
+Use the computer's private IPv4 address rather than `localhost` on the phone,
+and the same separate demo token as the cloud's `COAP_INGEST_TOKEN`. The cloud
+receiver must bind a reachable interface and the network/firewall must allow
+UDP. Use an isolated trusted network; this fallback only accepts simulated BLE
+readings. Plain CoAP exposes the token and data and cannot authenticate the
+acknowledgement, so do not use it for real patient data or production. Only
+private IPv4 or loopback destinations are accepted. The simulated flag comes
+from the gateway and is not independently verified.
+
+MQTT is attempted first. On failure, the app tries CoAP and probes MQTT again
+after 30 seconds while new readings are available. Both failure paths retain
+the queue; confirmed permanent rejections are not automatically downgraded.
+Each successful transport must return the matching reading ID and a durable
+storage confirmation. Transport changes are logged as `Telemetry transport:`
+in the Flutter console. CoAP neither replaces offline queuing nor works without
+a network path to the receiver.
 
 
 ## Minimal driver interface
@@ -123,7 +167,27 @@ does not claim that readings are arriving. Disconnecting the sensor keeps the
 trip and GPS running; use Reconnect to find it again. Once reconnected, telemetry
 resumes automatically. Ending a trip stops new observation collection and GPS;
 already queued observations still drain to the cloud. These retries operate
-while the app is open, not as a background service.
+while the Flutter app process remains running.
+
+## Android trip tracking in the background
+
+When location tracking starts during a trip, Android runs the geolocator
+location foreground service with an ongoing **Smart Ambulance trip active**
+notification and a wake lock. The phone can continue processing GPS, connected
+BLE observations and upload retries when the screen is locked or another app is
+open, as long as Android keeps the Flutter app process alive. The notification
+and wake lock stop when location tracking stops at the end of a trip. Android
+13+ asks for notification permission; allow it to see the notification in the
+notification drawer. If notifications are denied, Android still shows the
+foreground service in its active-apps system interface.
+
+This does not implement a separate background Flutter engine or automatic BLE
+reconnection. Swiping the app away, force-stopping it, restarting the phone, or
+Android killing its process can stop telemetry and uploads. Reopen the app and
+reconnect the device; the saved active trip can then be restored. The location
+service also needs location permission and enabled GPS; if it cannot start,
+background BLE/upload continuity is not provided. Phone-vendor power management
+and connectivity can affect operation, so verify on the actual device.
 
 The ambulance identity is configured with `--dart-define=AMBULANCE_ID=AMB-001`.
 The existing demo default remains `SIM-AMB-001`; hospital selection is the only

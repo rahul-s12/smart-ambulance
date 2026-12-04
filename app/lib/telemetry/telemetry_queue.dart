@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
 import 'package:sqflite/sqflite.dart';
+import '../observations/sensor_observation.dart';
 
 class TelemetryRejectedException implements Exception {
   const TelemetryRejectedException(this.message);
@@ -120,11 +121,11 @@ class TelemetryQueue extends ChangeNotifier {
 
   String _newId() => List.generate(16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
 
-  void record({required String ambulanceId, required String tripId, required String deviceId, required String metric, required double value, required String unit, required DateTime observedAt}) {
+  void record({required String ambulanceId, required String tripId, required String deviceId, required SensorObservation reading}) {
     final observation = <String, Object?>{
       'schemaVersion': 1, 'readingId': _newId(), 'ambulanceId': ambulanceId.trim(), 'tripId': tripId,
-      'deviceId': deviceId, 'observedAt': DateTime.fromMillisecondsSinceEpoch(observedAt.millisecondsSinceEpoch, isUtc: true).toIso8601String(),
-      'metric': metric, 'value': value, 'unit': unit, 'source': {'type': 'ble', 'simulated': true},
+      'deviceId': deviceId, 'observedAt': DateTime.fromMillisecondsSinceEpoch(reading.observedAt.millisecondsSinceEpoch, isUtc: true).toIso8601String(),
+      'metric': reading.metric, 'value': reading.value, 'unit': reading.unit, 'source': {'type': 'ble', 'simulated': reading.simulated},
     };
     _writes = _writes.then((_) async {
       await _store.add(observation);

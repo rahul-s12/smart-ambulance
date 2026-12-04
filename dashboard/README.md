@@ -21,6 +21,24 @@ The backend owns ingestion, durable storage, and authoritative processing. The d
 
 The dashboard proxies requests to `http://localhost:3000`, so the browser only communicates with the local dashboard origin. Use `API_ORIGIN` to change the backend target when needed.
 
+The dashboard listens on `127.0.0.1`, so it is available only on this computer.
+When cloud API access control is enabled, set the dashboard server's
+`DASHBOARD_API_TOKEN` environment variable to the value configured in the cloud
+before running `npm start`. For example, in PowerShell:
+
+```powershell
+$env:DASHBOARD_API_TOKEN = 'your-dashboard-token'
+npm start
+```
+
+The server adds that token to the cloud's read-only requests, including the live
+stream; it is not sent to the browser. Keep it out of source control and shell
+history. The app and cloud must be configured with their matching tokens before
+enabling cloud access control. Without a dashboard token, the existing local
+demo continues to work while cloud access control is disabled. Use HTTPS for a
+remote cloud connection. This proxy does not authenticate dashboard users and
+is not a production access-control solution.
+
 ## Current dashboard behavior
 
 - Displays ESP32-origin observations for the selected active trip, using cloud history and live server-sent updates. The current ESP32 firmware produces simulated observations, which are labelled as such.

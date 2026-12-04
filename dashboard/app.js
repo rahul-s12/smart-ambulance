@@ -8,14 +8,45 @@ function setConnection(kind, message) {
   $('#connectionText').textContent = message;
 }
 function drawChart(readings) {
-  const canvas = $('#trendChart'); const context = canvas.getContext('2d'); const ratio = devicePixelRatio || 1;
-  const width = canvas.clientWidth; const height = canvas.clientHeight; canvas.width = width * ratio; canvas.height = height * ratio; context.scale(ratio, ratio); context.clearRect(0, 0, width, height);
-  const ordered = [...readings].reverse(); const left = 42, right = 20, top = 20, bottom = 30;
-  context.strokeStyle = 'rgba(214,232,255,.12)'; context.lineWidth = 1;
-  for (let line = 0; line < 4; line += 1) { const y = top + (height - top - bottom) * line / 3; context.beginPath(); context.moveTo(left, y); context.lineTo(width - right, y); context.stroke(); }
-  if (!ordered.length) { context.fillStyle = '#98a9cd'; context.font = '13px system-ui'; context.fillText('Awaiting telemetry from cloud…', left, height / 2); return; }
-  const drawSeries = (key, color, min, max) => { context.strokeStyle = color; context.lineWidth = 2.5; context.lineJoin = 'round'; context.beginPath(); let count = 0; ordered.forEach((reading, index) => { if (reading.metric !== key) return; const x = left + (width-left-right) * (ordered.length === 1 ? .5 : index/(ordered.length-1)); const y = top + (height-top-bottom) * (1 - (reading.value-min)/(max-min)); count++ ? context.lineTo(x,y) : context.moveTo(x,y); }); context.stroke(); };
-  drawSeries('heartRateBpm', '#ff786b', 50, 120); drawSeries('spo2Percent', '#6bb6ff', 90, 100); drawSeries('temperatureC', '#ffd166', 35, 39);
+  const times = readings.map((reading) => Date.parse(reading.observedAt)).filter(Number.isFinite);
+  const firstTime = times.length ? Math.min(...times) : 0;
+  const lastTime = times.length ? Math.max(...times) : 0;
+  const charts = [
+    { selector: '#heartRateChart', metric: 'heartRateBpm', color: '#ff786b', padding: 5, digits: 0 },
+    { selector: '#spo2Chart', metric: 'spo2Percent', color: '#6bb6ff', padding: 1, digits: 0 },
+    { selector: '#temperatureChart', metric: 'temperatureC', color: '#ffd166', padding: 0.2, digits: 1 },
+  ];
+  for (const chart of charts) {
+    const canvas = $(chart.selector); const context = canvas.getContext('2d'); const ratio = devicePixelRatio || 1;
+    const width = canvas.clientWidth; const height = canvas.clientHeight;
+    canvas.width = width * ratio; canvas.height = height * ratio;
+    context.scale(ratio, ratio); context.clearRect(0, 0, width, height);
+    const left = 52, right = 16, top = 18, bottom = 28;
+    const points = readings.filter((reading) => reading.metric === chart.metric && Number.isFinite(reading.value) && Number.isFinite(Date.parse(reading.observedAt)))
+      .sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt));
+    context.fillStyle = '#aabbd7'; context.font = '11px system-ui';
+    if (!points.length) { context.fillText('Awaiting readings…', left, height / 2); continue; }
+    const values = points.map((point) => point.value);
+    const minimum = Math.min(...values), maximum = Math.max(...values);
+    const padding = Math.max(chart.padding, (maximum - minimum) * 0.15);
+    const low = minimum - padding, high = maximum + padding;
+    context.strokeStyle = 'rgba(214,232,255,.12)'; context.lineWidth = 1;
+    for (let line = 0; line <= 2; line++) {
+      const y = top + (height - top - bottom) * line / 2;
+      context.beginPath(); context.moveTo(left, y); context.lineTo(width - right, y); context.stroke();
+      context.fillText((high - (high - low) * line / 2).toFixed(chart.digits), 2, y + 4);
+    }
+    context.fillText(dateTime(firstTime), left, height - 5);
+    if (lastTime !== firstTime && width > 200) context.fillText(dateTime(lastTime), width - right - 65, height - 5);
+    context.strokeStyle = chart.color; context.lineWidth = 2.5; context.lineJoin = 'round'; context.beginPath();
+    points.forEach((point, index) => {
+      const x = firstTime === lastTime ? (left + width - right) / 2 : left + (width - left - right) * (Date.parse(point.observedAt) - firstTime) / (lastTime - firstTime);
+      const y = top + (height - top - bottom) * (1 - (point.value - low) / (high - low));
+      if (index === 0) context.moveTo(x, y); else context.lineTo(x, y);
+      if (points.length === 1) context.lineTo(x + 0.1, y);
+    });
+    context.stroke();
+  }
 }
 function renderReadings(readings) {
   const body = $('#readingsBody'); body.replaceChildren();
@@ -106,4 +137,4 @@ $('#refreshButton').addEventListener('click', loadDashboard); $('#ambulanceSelec
 $('#findAmbulance').addEventListener('submit', (event) => { event.preventDefault(); state.ambulanceId = $('#ambulanceIdInput').value.trim(); if (!state.ambulanceId) return; state.trip = null; state.locationRevision++; state.observationRevision++; renderLocation(null); setObservations([]); loadDashboard(); });
 window.addEventListener('resize', () => drawChart(state.readings));
 loadDashboard(); state.polling = setInterval(loadDashboard, 30000);
-setInterval(() => { if (state.location) renderLocation(state.location); renderLatest(); }, 10000);
+setInterval(() => { if (state.location) renderLocation(state.location); renderLatest(); }, 1000);

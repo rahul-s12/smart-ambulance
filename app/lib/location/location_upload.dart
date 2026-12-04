@@ -39,19 +39,27 @@ abstract interface class LocationApi {
 
 /// Sends live phone locations to the cloud endpoint implemented in `cloud/`.
 class CloudLocationApi implements LocationApi {
-  CloudLocationApi({required this.baseUrl, HttpClient? httpClient})
+  CloudLocationApi({required this.baseUrl, this.gatewayToken = '', HttpClient? httpClient})
     : _httpClient = httpClient ?? HttpClient();
 
   final String baseUrl;
+  final String gatewayToken;
   final HttpClient _httpClient;
 
   bool get isConfigured => baseUrl.trim().isNotEmpty;
+
+  void _authorize(HttpClientRequest request) {
+    if (gatewayToken.isNotEmpty) {
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $gatewayToken');
+    }
+  }
 
   Future<Map<String, dynamic>> _post(String ambulanceId, String path, Map<String, dynamic> body) async {
     if (!isConfigured) throw StateError('Cloud API URL is not configured.');
     final root = baseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
     final uri = Uri.parse('$root/api/ambulances/${Uri.encodeComponent(ambulanceId.trim())}/$path');
     final request = await _httpClient.postUrl(uri).timeout(const Duration(seconds: 10));
+    _authorize(request);
     request.headers.contentType = ContentType.json;
     request.write(jsonEncode(body));
     final response = await request.close().timeout(const Duration(seconds: 10));
@@ -80,6 +88,7 @@ class CloudLocationApi implements LocationApi {
     final root = baseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
     final uri = Uri.parse('$root/api/ambulances/${Uri.encodeComponent(ambulanceId.trim())}/location');
     final request = await _httpClient.getUrl(uri).timeout(const Duration(seconds: 10));
+    _authorize(request);
     final response = await request.close().timeout(const Duration(seconds: 10));
     final text = await utf8.decoder.bind(response).join().timeout(const Duration(seconds: 10));
     if (response.statusCode != 200) throw HttpException('Cloud status unavailable', uri: uri);
@@ -105,6 +114,7 @@ class CloudLocationApi implements LocationApi {
       '$root/api/ambulances/${Uri.encodeComponent(trip.configuration.ambulanceId.trim())}/location',
     );
     final request = await _httpClient.postUrl(uri).timeout(const Duration(seconds: 10));
+    _authorize(request);
     request.headers.contentType = ContentType.json;
     request.write(jsonEncode({
       'tripId': tripId,

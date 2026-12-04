@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smart_ambulance_app/location/location_tracker.dart';
@@ -60,6 +63,40 @@ void main() {
     accuracyMeters: 6,
     capturedAt: DateTime(2026, 11, 7, 12),
   );
+
+  test('sends gateway credential on trip, GPS, and end-recovery requests', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final seen = <String>[];
+    server.listen((request) async {
+      seen.add('${request.method} ${request.uri.path}');
+      request.response.headers.contentType = ContentType.json;
+      if (request.headers.value(HttpHeaders.authorizationHeader) != 'Bearer test-gateway-secret') {
+        request.response.statusCode = 401;
+        request.response.write('{}');
+      } else if (request.uri.path.endsWith('/trip/start')) {
+        request.response.write(jsonEncode({'trip': {'tripId': 'trip-1'}}));
+      } else if (request.method == 'GET') {
+        request.response.write(jsonEncode({'trip': {'tripId': 'trip-1', 'status': 'ended'}}));
+      } else {
+        request.response.write('{}');
+      }
+      await request.response.close();
+    });
+    final client = HttpClient();
+    final api = CloudLocationApi(baseUrl: 'http://127.0.0.1:${server.port}', gatewayToken: 'test-gateway-secret', httpClient: client);
+    try {
+      expect(await api.startTrip('AMB-001'), 'trip-1');
+      await api.upload(location: location, trip: trip, tripId: 'trip-1');
+      await api.endTrip('AMB-001', 'trip-1');
+      expect(await api.isTripEnded('AMB-001', 'trip-1'), isTrue);
+      expect(seen, ['POST /api/ambulances/AMB-001/trip/start', 'POST /api/ambulances/AMB-001/location', 'POST /api/ambulances/AMB-001/trip/end', 'GET /api/ambulances/AMB-001/location']);
+      final missing = CloudLocationApi(baseUrl: 'http://127.0.0.1:${server.port}', httpClient: client);
+      await expectLater(missing.startTrip('AMB-001'), throwsA(isA<HttpException>()));
+    } finally {
+      client.close(force: true);
+      await server.close(force: true);
+    }
+  });
 
   test('uploads only while a trip is active and retains the route estimate', () async {
     SharedPreferences.setMockInitialValues({});

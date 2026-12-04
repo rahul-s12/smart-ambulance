@@ -16,7 +16,13 @@ const readJson = async (request) => {
   return JSON.parse(body || '{}');
 };
 
-export function createApi({ store, routeService, telemetryToken, mqttStatus }) {
+export function createApi({ store, routeService, telemetryToken, mqttStatus, gatewayApiToken, dashboardApiToken }) {
+  const accessEnabled = Boolean(gatewayApiToken || dashboardApiToken);
+  if (accessEnabled && (!gatewayApiToken || !dashboardApiToken || gatewayApiToken === dashboardApiToken)) {
+    throw new Error('Set distinct GATEWAY_API_TOKEN and DASHBOARD_API_TOKEN values, or leave both unset for local development.');
+  }
+  const digest = (value) => createHash('sha256').update(value).digest();
+  const matchesToken = (provided, expected) => Boolean(provided && expected) && timingSafeEqual(digest(provided), digest(expected));
   const events = new EventEmitter();
   const routes = createRouteCache({ routeService: routeService ?? { enabled: false } });
   events.setMaxListeners(0);
@@ -32,7 +38,18 @@ export function createApi({ store, routeService, telemetryToken, mqttStatus }) {
         return response.end();
       }
       if (request.method === 'GET' && url.pathname === '/health') {
-        return json(response, 200, { status: 'ok', storage: store.storage ?? 'mongodb', mqtt: mqttStatus ? mqttStatus() : { configured: false, connected: false, subscribed: false } });
+        return json(response, 200, { status: 'ok', storage: store.storage ?? 'mongodb', apiAccess: { enabled: accessEnabled }, mqtt: mqttStatus ? mqttStatus() : { configured: false, connected: false, subscribed: false } });
+      }
+      // The existing HTTP observation endpoint uses its separate ingestion token.
+      if (accessEnabled && url.pathname.startsWith('/api/') && url.pathname !== '/api/device-observations') {
+        const authorization = request.headers.authorization ?? '';
+        const provided = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+        const isLocationRead = request.method === 'GET' && /^\/api\/ambulances\/[^/]+\/location$/.test(url.pathname);
+        const isGatewayWrite = request.method === 'POST' && /^\/api\/ambulances\/[^/]+\/(location|trip\/(start|end))$/.test(url.pathname);
+        const isDashboardRead = request.method === 'GET' && (url.pathname === '/api/ambulances' || url.pathname === '/api/stream' || /^\/api\/ambulances\/[^/]+\/(location|observations)$/.test(url.pathname));
+        const allowed = (isDashboardRead && matchesToken(provided, dashboardApiToken)) ||
+          ((isGatewayWrite || isLocationRead) && matchesToken(provided, gatewayApiToken));
+        if (!allowed) return json(response, 401, { error: 'Unauthorized' });
       }
       if (request.method === 'GET' && url.pathname === '/api/ambulances') return json(response, 200, { ambulances: await store.listAmbulances() });
       const matches = url.pathname.match(/^\/api\/ambulances\/([^/]+)\/observations$/);
@@ -87,8 +104,7 @@ export function createApi({ store, routeService, telemetryToken, mqttStatus }) {
         if (!telemetryToken) return json(response, 503, { error: 'Device ingestion is not configured.' });
         const authorization = request.headers.authorization ?? '';
         const provided = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
-        const digest = (value) => createHash('sha256').update(value).digest();
-        if (!provided || !timingSafeEqual(digest(provided), digest(telemetryToken))) return json(response, 401, { error: 'Unauthorized' });
+        if (!matchesToken(provided, telemetryToken)) return json(response, 401, { error: 'Unauthorized' });
         const body = await readJson(request);
         const result = await ingestObservation(body);
         return json(response, result.status, result.body);

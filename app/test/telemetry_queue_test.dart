@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_ambulance_app/telemetry/telemetry_queue.dart';
+import 'package:smart_ambulance_app/observations/sensor_observation.dart';
 
 class MemoryStore implements ObservationStore {
   final items = <Map<String, Object?>>[];
@@ -56,6 +57,20 @@ class IndividuallyGatedSender implements ObservationSender {
 }
 
 void main() {
+  test('preserves adapter source metadata and timestamp in queued payload', () async {
+    final store = MemoryStore();
+    final sender = Sender()..offline = true;
+    final queue = TelemetryQueue(store, sender);
+    await queue.initialize();
+    final timestamp = DateTime.utc(2026, 11, 18, 12, 30);
+    queue.record(ambulanceId: 'AMB-1', tripId: 'trip-1', deviceId: 'esp', reading: SensorObservation(metric: 'heartRateBpm', value: 78, unit: 'bpm', observedAt: timestamp, simulated: true));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final payload = store.items.single;
+    expect(payload['metric'], 'heartRateBpm');
+    expect(payload['observedAt'], timestamp.toIso8601String());
+    expect(payload['source'], {'type': 'ble', 'simulated': true});
+    queue.dispose();
+  });
   test('a slow acknowledgement does not block newer readings', () async {
     final store = MemoryStore();
     for (var i = 0; i < 10; i++) { await store.add({'readingId': '$i'}); }
@@ -93,7 +108,7 @@ void main() {
     final sender = Sender()..offline = true;
     final queue = TelemetryQueue(store, sender);
     await queue.initialize();
-    queue.record(ambulanceId: 'AMB-1', tripId: 'trip-1', deviceId: 'device-1', metric: 'heartRateBpm', value: 78, unit: 'bpm', observedAt: DateTime.utc(2026, 11, 12));
+    queue.record(ambulanceId: 'AMB-1', tripId: 'trip-1', deviceId: 'device-1', reading: SensorObservation(metric: 'heartRateBpm', value: 78, unit: 'bpm', observedAt: DateTime.utc(2026, 11, 12), simulated: true));
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(store.items, hasLength(1));
     final original = Map<String, Object?>.from(store.items.single);
