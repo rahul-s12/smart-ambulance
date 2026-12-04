@@ -30,7 +30,7 @@ smart-ambulance/
 |-- docs/                Project requirements, interfaces, and setup documentation
 |   |-- .gitkeep
 |   `-- README.md
-|-- esp32/               ESP-IDF firmware for acquisition, OLED, and BLE
+|-- esp32/               ESP-IDF simulated observations and BLE
 |   |-- .gitkeep
 |   `-- README.md
 |-- references/          External sources, datasheets, and research references
@@ -64,10 +64,10 @@ The app currently relies on its Android process remaining alive for background w
 
 | Folder | Owns |
 | --- | --- |
-| [esp32](esp32/README.md) | Input acquisition, simulation mappings, local reading quality, OLED output, and standard BLE GATT publication |
+| [esp32](esp32/README.md) | Simulated observations and BLE GATT publication; physical sensors and OLED are planned |
 | [app](app/README.md) | Standard-GATT BLE reception, session association, GPS enrichment, persistent upload queue, MQTT/CoAP selection, phone status display |
 | [cloud](cloud/README.md) | Message validation, deduplication, durable storage, processing, application acknowledgments, client updates |
-| [dashboard](dashboard/README.md) | Hospital-facing session views, readings, trends, location, alerts, and freshness indicators |
+| [dashboard](dashboard/README.md) | Hospital-facing trip views, readings, trends, location, and freshness indicators; alerts are planned |
 | [docs](docs/README.md) | Team-authored requirements, interface agreements, setup instructions, and verification procedures |
 | [references](references/README.md) | Supporting external material and its source information |
 
@@ -75,7 +75,7 @@ The app currently relies on its Android process remaining alive for background w
 
 - Preserve reading identity across BLE reception, upload retries, and transport fallback.
 - Keep acquisition timing separate from phone and server receipt times.
-- Record units, quality, and simulation origin; do not substitute zero for missing data.
-- Keep local acquisition and OLED output independent of cloud availability.
+- Record units and simulation origin; measurement-quality metadata is planned. Do not substitute zero for missing data.
+- Keep future local acquisition and OLED output independent of cloud availability.
 - Keep credentials and real patient data out of the repository. Use synthetic examples for development.
 - Update the relevant README when setup, responsibilities, or interfaces change.

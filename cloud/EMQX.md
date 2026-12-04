@@ -1,8 +1,7 @@
 # EMQX Cloud setup
 
 Use an EMQX Cloud deployment managed in the web console as the project broker.
-The cloud subscriber uses standard MQTT over TLS. The phone MQTT publisher is
-not implemented yet; the app continues to upload telemetry using HTTP.
+The cloud subscriber and phone telemetry publisher use MQTT over TLS. The phone uses HTTP for trip and location requests. See [the app setup](../app/README.md#ble-telemetry-upload) for phone credentials and build configuration.
 
 ## Create and secure the deployment
 
@@ -13,7 +12,7 @@ not implemented yet; the app continues to upload telemetry using HTTP.
    MQTT over TLS port. Serverless uses port `8883` by default. Use the host
    exactly as provided rather than substituting a custom DNS alias.
 3. Under **Access Control → Authentication**, create separate username/password
-   credentials for the cloud subscriber and each future phone gateway. These
+   credentials for the cloud subscriber and each phone gateway. These
    are MQTT client credentials, separate from your console login.
 4. Under **Access Control → Authorization**, create topic rules and set the
    no-match action to deny. Apply the permissions in the table below, and test

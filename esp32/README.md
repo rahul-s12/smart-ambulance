@@ -4,6 +4,9 @@ This folder is the ESP-IDF firmware project deployed to the ambulance's ESP32. I
 
 ## Responsibilities
 
+The current firmware generates simulated observations and publishes them over BLE. The following acquisition, quality, OLED and queue capabilities are planned.
+
+
 - Acquire available sensor values at configurable rates and apply explicit simulation mappings where required.
 - Preserve actual units for direct measurements and identify mapped/generated vitals as simulated.
 - Mark unavailable or invalid readings explicitly, without manufacturing a valid zero.

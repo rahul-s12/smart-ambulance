@@ -11,9 +11,9 @@ Success means demonstrating a documented real-device interface and reliable data
 ## Existing backbone and gaps
 
 - ESP-IDF firmware currently targets ESP32-C6 and publishes simulated observations using Generic Health Sensor Service UUID 0x1840.
-- Flutter currently receives that demonstration stream and obtains foreground phone GPS. Persistent queuing, cloud upload, and patient-session records remain planned.
-- The Node/MongoDB test backend generates simulated readings. Its validator requires heart rate, SpO2, and temperature together and accepts only source.type = simulation.
-- The dashboard displays the test feed. Real-device integration requires separate provenance and freshness for each observation.
+- Flutter receives the demonstration stream and phone GPS, associates observations with a demonstration trip, and persists individual observations in a retry queue for cloud upload. A clinical patient-session model remains planned.
+- The ESP32 generates simulated readings. The Node/MongoDB backend accepts individual BLE observations and stores their source metadata; the current schema has no measurement-quality field.
+- The dashboard displays the ESP32 feed with source and observation freshness. Real-device integration requires verified device-specific provenance and quality handling.
 - Using standard BLE UUIDs alone does not establish full Bluetooth profile conformance or compatibility with commercial devices. Validate message encoding, procedures, and security against the relevant specification before claiming interoperability.
 
 ## Recommended architecture

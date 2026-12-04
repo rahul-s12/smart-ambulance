@@ -20,19 +20,19 @@ and readings are visible on the network and acknowledgements can be forged.
 Use it only on an isolated trusted demonstration network with simulated data,
 never as an automatic downgrade from secure MQTT for real data. A protected
 CoAP transport and secure credential provisioning remain necessary. The phone
-sender and automatic MQTT/CoAP switching are available for the isolated demo.
+sender and automatic MQTT/CoAP switching are available for the isolated demo. Phone-to-cloud fallback still requires end-to-end verification.
 
 This is the MongoDB-backed backend for the hospital dashboard. It receives individual ESP32 BLE observations through the phone and receives GPS locations with optional OSRM ETA. The cloud no longer generates simulated vitals. The current ESP32 firmware itself generates simulated vitals, which remain labelled accordingly.
 
 ## Responsibilities
 
-- Accept authenticated telemetry through MQTT and the planned CoAP fallback using the same logical processing path.
-- Validate schema versions, identifiers, timestamps, units, quality, and simulation metadata.
+- Accept authenticated telemetry through MQTT and the opt-in demo CoAP fallback using the same logical processing path.
+- Validate schema versions, identifiers, timestamps, units, and simulation metadata.
 - Deduplicate readings across retries and transports, and persist accepted data.
 - Confirm application-level acceptance after durable storage and return defined rejection reasons for invalid messages.
 - Keep historical replay separate from the latest reading so delayed uploads do not replace newer state.
 - Apply configurable demonstration rules and deliver results to the phone and dashboard.
-- Support later prediction and ETA work once targets, datasets, destinations, and calculation methods are defined.
+- Calculate route distance and ETA through OSRM when configured. Alerts and predictions remain future work.
 
 Training and evaluation code may be placed in this existing folder when that work begins. Keep its execution and dependencies distinct from the running ingestion path; a model is not required for the first telemetry milestone.
 
@@ -70,9 +70,9 @@ The backend supports two separate bearer tokens for the other API endpoints:
 - `GATEWAY_API_TOKEN`: start and end trips, submit GPS, and read location/trip state for recovery.
 - `DASHBOARD_API_TOKEN`: read ambulance lists, trip/location and observation history, and subscribe to `/api/stream`.
 
-Set both to distinct, long random values in `.env` only after the phone and dashboard have been updated to send their respective `Authorization: Bearer ...` header. Never commit tokens. If just one is set or both are identical, the backend refuses to start. With both unset, access control is disabled for local development; `/health` reports `apiAccess.enabled` and startup logs a warning. `/health` remains public, and MQTT authorization remains controlled by the broker's credentials and ACLs.
+Set both to distinct, long random values in `.env` and configure the phone and dashboard to send their respective `Authorization: Bearer ...` header. Never commit tokens. If just one is set or both are identical, the backend refuses to start. With both unset, access control is disabled for local development; `/health` reports `apiAccess.enabled` and startup logs a warning. `/health` remains public, and MQTT authorization remains controlled by the broker's credentials and ACLs.
 
-This is a shared-secret prototype, not user login or per-ambulance authorization. Existing app and dashboard versions do not send these credentials yet, and the dashboard proxy itself has no user authentication. Use HTTPS to protect tokens and data in transit; local HTTP does not encrypt them. Do not use real patient data with this development setup.
+This is a shared-secret prototype, not user login or per-ambulance authorization. The current app and dashboard support these credentials; the dashboard proxy itself has no user authentication. Use HTTPS to protect tokens and data in transit; local HTTP does not encrypt them. Do not use real patient data with this development setup.
 
 Send one JSON record per BLE observation, using a stable `readingId` on retries:
 

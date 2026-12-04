@@ -11,16 +11,13 @@ This folder is the starting point for the Flutter application running on the amb
 - Upload through MQTT, use CoAP according to the agreed fallback policy, and process backend acceptance or rejection messages.
 - Display BLE connection, upload state, pending readings, cloud results, and data freshness.
 
-Sensor acquisition and OLED control belong to `esp32/`. Durable server storage and authoritative processing belong to `cloud/`.
+Physical sensor acquisition and OLED output are planned for `esp32/`. Durable server storage and authoritative processing belong to `cloud/`.
 
 ## How to use this folder
 
 1. Review `../docs/` for the agreed BLE layout, telemetry contract, session rules, and acknowledgment behavior.
-2. Initialize the Flutter project in this existing folder when application development begins. Review generated files so this guide is preserved or incorporated.
-3. Record the Flutter version, target platform, permissions, dependencies, and exact setup/run commands here after choosing them.
-4. Implement BLE reception against the ESP32's Bluetooth SIG Generic Health Sensor Service (GHSS, `0x1840`), not a custom service. Subscribe to `Live Health Observations` (`0x2B8B`) and use `GHS Control Point` (`0x2BF4`) for start/stop commands and responses.
-5. Add local persistence and verify that pending readings survive restart, then integrate cloud upload and confirmation.
-6. Verify disconnection, reconnection, unavailable GPS, repeated uploads, and transport switching against the shared requirements.
+2. Follow the run and configuration instructions below to use the existing Flutter project.
+3. Verify disconnection, reconnection, unavailable GPS, repeated uploads, and transport switching against the shared requirements.
 
 ## Current state
 
@@ -125,7 +122,7 @@ from the `dashboard` branch.
 
 For development only, `--dart-define=TELEMETRY_TRANSPORT=http` selects the
 previous HTTP uploader; also supply `CLOUD_API_BASE_URL` and the matching
-`TELEMETRY_INGEST_TOKEN`. Automatic CoAP fallback is disabled by default.
+`TELEMETRY_INGEST_TOKEN`. Automatic CoAP fallback is disabled by default. The phone-to-cloud CoAP fallback still requires end-to-end verification.
 
 ### CoAP fallback for an isolated demo
 

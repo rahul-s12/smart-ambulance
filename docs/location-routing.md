@@ -2,7 +2,7 @@
 
 ## First milestone: phone location
 
-The Flutter gateway can collect foreground location from the ambulance phone independently of BLE telemetry. Before a trip, the operator enters an ambulance ID and selects its assigned hospital. The demo destination is General Hospital Yelahanka, using an approximate hospital location derived from the [published location code](https://www.practo.com/bangalore/hospital/general-hospital-yelahanka-yelahanka). Its ambulance entrance has not been verified and must be confirmed before real-world use. Starting a valid trip automatically starts tracking and requests Android location permission only then. Ending the trip stops tracking. The app reports disabled location services, denied permission, and missing GPS fixes to the operator.
+The Flutter gateway collects phone location independently of BLE telemetry. The ambulance ID is configured at build time, and the operator selects its hospital before a trip. Android uses a location foreground service during tracking; operation after process termination or reboot is not guaranteed. The demo destination is General Hospital Yelahanka, using an approximate hospital location derived from the [published location code](https://www.practo.com/bangalore/hospital/general-hospital-yelahanka-yelahanka). Its ambulance entrance has not been verified and must be confirmed before real-world use. Starting a valid trip automatically starts tracking and requests Android location permission only then. Ending the trip stops tracking. The app reports disabled location services, denied permission, and missing GPS fixes to the operator.
 
 The phone screen displays these fields and, while an active trip is running,
 uploads them to the cloud location endpoint:
@@ -27,7 +27,7 @@ Phone GPS -> Flutter location service -> cloud location endpoint
                                       -> dashboard location, distance, ETA
 ```
 
-Each ambulance will have one assigned hospital and destination coordinates. The destination should be the ambulance entrance, not a hospital-centre coordinate. The system will not search for a nearest hospital.
+The demo uses an in-app hospital catalog and destination coordinates. The destination should be the ambulance entrance, not a hospital-centre coordinate. The system will not search for a nearest hospital.
 
 ## Deployment note
 
@@ -39,9 +39,6 @@ setup; production must use HTTPS and disable clear-text traffic.
 
 ## Next milestones
 
-1. Replace the temporary in-app hospital catalog with a destination assigned by the backend/dispatcher.
-2. Persist queued updates across app restarts when the device is offline.
-3. Replace the local destination catalog with dispatcher-assigned destinations.
-4. Display route freshness, location freshness, ETA, and arrival status in the dashboard.
+The latest pending location for an active trip is persisted across app restarts, and the dashboard displays location and route freshness and ETA. Remaining work includes dispatcher-assigned destinations, complete offline journey history if needed, and more robust recovery after process termination or reboot.
 
 Location remains separate from simulated medical telemetry.
