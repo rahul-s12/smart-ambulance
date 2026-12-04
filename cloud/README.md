@@ -20,7 +20,7 @@ and readings are visible on the network and acknowledgements can be forged.
 Use it only on an isolated trusted demonstration network with simulated data,
 never as an automatic downgrade from secure MQTT for real data. A protected
 CoAP transport and secure credential provisioning remain necessary. The phone
-sender and automatic MQTT/CoAP switching are not implemented yet.
+sender and automatic MQTT/CoAP switching are available for the isolated demo.
 
 This is the MongoDB-backed backend for the hospital dashboard. It receives individual ESP32 BLE observations through the phone and receives GPS locations with optional OSRM ETA. The cloud no longer generates simulated vitals. The current ESP32 firmware itself generates simulated vitals, which remain labelled accordingly.
 
@@ -113,7 +113,7 @@ Configure broker ACLs before use: each gateway may publish only to its own obser
 
 The mobile app should send a GPS update while an active trip is running:
 
-First call `POST /api/ambulances/{ambulanceId}/trip/start` and retain the returned `trip.tripId`. Include that ID in every location update, then call `POST /api/ambulances/{ambulanceId}/trip/end` with `{ "tripId": "..." }` when the trip ends. A new trip ID replaces the previous active trip. Old or ended trip IDs are rejected. The location GET response includes `trip` and returns `location: null` unless the current trip is active. Existing historical locations without a trip ID are retained but are not treated as an active trip.
+First call `POST /api/ambulances/{ambulanceId}/trip/start` and retain the returned `trip.tripId`. A new trip returns `201`; repeated starts while that ambulance has an active trip return `200` and the existing trip ID. After the active trip ends, another start creates a new ID. This is a single-active-trip policy, not per-request or per-device ownership: any gateway permitted for the same ambulance receives the existing trip. Include the ID in each location update, then call `POST /api/ambulances/{ambulanceId}/trip/end` with `{ "tripId": "..." }`. Old or ended trip IDs are rejected. The location GET response includes `trip` and returns `location: null` unless the current trip is active. Existing historical locations without a trip ID are retained but are not treated as an active trip.
 
 `POST /api/ambulances/{ambulanceId}/location`
 
@@ -135,9 +135,9 @@ First call `POST /api/ambulances/{ambulanceId}/trip/start` and retain the return
 
 The response returns the accepted location plus `route` (`distanceMeters`, `durationSeconds`, `eta`) when OSRM routing is enabled. Retrieve the current enriched location through `GET /api/ambulances/{ambulanceId}/location`.
 
-Set `OSRM_BASE_URL` to a self-hosted OSRM server, for example `http://localhost:5000`. If it is unset, GPS is still stored but `route` is `null`. The service recalculates a route only after the vehicle moves 30 m, the destination changes, or 30 seconds pass. Do not use the public OSRM demo endpoint for production.
+Set `OSRM_BASE_URL` to a self-hosted OSRM server, for example `http://localhost:5000`. If it is unset, GPS is still stored but `route` is `null`. The OSRM request times out after 3 seconds, with a 4-second outer route limit; if routing fails, the location is stored with a null route. The service recalculates a route only after the vehicle moves 30 m, the destination changes, or 30 seconds pass. Do not use the public OSRM demo endpoint for production.
 
-The local API permits browser requests without credentials so the local hospital dashboard can use a separate development port. Restrict allowed origins before any non-local deployment.
+API access control is disabled when the gateway and dashboard tokens are unset; configure both tokens for the staged demo access control described above. CORS currently allows all origins. Restrict origins and add proper user authentication before non-local deployment.
 
 Run `npm test` to verify schema validation and the API using the in-memory test store. This checks the logic without a MongoDB URI; add your URI and start the service to verify persistence against your cluster.
 
@@ -147,4 +147,4 @@ Document required configuration names when implemented. Keep actual credentials,
 
 ## Current state
 
-MongoDB is the selected storage for device observations. MQTT cloud ingestion is available; the phone MQTT publisher, CoAP, alerts, and ML remain future work.
+MongoDB stores device observations. The phone publishes over MQTT, with an opt-in insecure CoAP fallback for isolated demonstrations. Alerts and ML remain future work.
