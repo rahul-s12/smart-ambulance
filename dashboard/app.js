@@ -8,6 +8,7 @@ function setConnection(kind, message) {
   $('#connectionText').textContent = message;
 }
 function drawChart(readings) {
+  if ($('#commandPage').hidden) return;
   const times = readings.map((reading) => Date.parse(reading.observedAt)).filter(Number.isFinite);
   const firstTime = times.length ? Math.min(...times) : 0;
   const lastTime = times.length ? Math.max(...times) : 0;
@@ -135,6 +136,22 @@ function connectStream() {
 }
 $('#refreshButton').addEventListener('click', loadDashboard); $('#ambulanceSelect').addEventListener('change', (event) => { state.ambulanceId = event.target.value; state.trip = null; state.locationRevision++; state.observationRevision++; renderLocation(null); setObservations([]); loadDashboard(); });
 $('#findAmbulance').addEventListener('submit', (event) => { event.preventDefault(); state.ambulanceId = $('#ambulanceIdInput').value.trim(); if (!state.ambulanceId) return; state.trip = null; state.locationRevision++; state.observationRevision++; renderLocation(null); setObservations([]); loadDashboard(); });
+function showPage(moveFocus = false) {
+  const readings = ['#readings', '#timeline'].includes(window.location.hash);
+  $('#commandPage').hidden = readings;
+  $('#readingsPage').hidden = !readings;
+  const title = readings ? 'Recent readings' : 'Command centre';
+  document.title = title + ' | Smart Ambulance';
+  $('#pageTitle').textContent = title;
+  const activeLink = readings ? '#readingsLink' : '#commandLink';
+  const inactiveLink = readings ? '#commandLink' : '#readingsLink';
+  $(activeLink).setAttribute('aria-current', 'page');
+  $(inactiveLink).removeAttribute('aria-current');
+  if (!readings) drawChart(state.readings);
+  if (moveFocus) $('#pageTitle').focus();
+}
+window.addEventListener('hashchange', () => showPage(true));
 window.addEventListener('resize', () => drawChart(state.readings));
+showPage();
 loadDashboard(); state.polling = setInterval(loadDashboard, 30000);
 setInterval(() => { if (state.location) renderLocation(state.location); renderLatest(); }, 1000);

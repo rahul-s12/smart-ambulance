@@ -3,70 +3,66 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0b1735" />
-    <title>Smart Ambulance | Hospital Command</title>
+    <meta name="theme-color" content="#101b2c" />
+    <title>Command centre | Smart Ambulance</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
+    <header class="masthead"><div class="shell masthead-inner">
+      <a class="brand" href="#command"><span aria-hidden="true">✚</span>Smart Ambulance</a>
+      <nav aria-label="Dashboard pages">
+        <a id="commandLink" href="#command" aria-current="page">Command centre</a>
+        <a id="readingsLink" href="#readings">Recent readings</a>
+      </nav>
+    </div></header>
     <main class="shell">
-      <aside class="sidebar">
-        <a class="brand" href="#top" aria-label="Smart Ambulance hospital command">
-          <span class="brand-mark">✚</span><span><strong>Smart</strong><br />Ambulance</span>
-        </a>
-        <nav aria-label="Dashboard navigation">
-          <a class="active" href="#top">Command centre</a>
-          <a href="#trends">Vitals trends</a>
-          <a href="#timeline">Recent readings</a>
-        </nav>
-        <section class="sidebar-note">
-          <span class="eyebrow">Data source</span>
-          <strong id="storageLabel">Checking cloud…</strong>
-          <small>ESP32 observations are labelled by their reported source and age.</small>
-        </section>
-      </aside>
-
-      <section class="content" id="top">
-        <header class="topbar">
-          <div>
-            <p class="eyebrow">Hospital command centre</p>
-            <h1>Incoming ambulance monitor</h1>
-          </div>
-          <div class="topbar-actions">
-            <label class="ambulance-picker">Ambulance <select id="ambulanceSelect" aria-label="Select ambulance"></select></label>
-            <form id="findAmbulance"><label class="ambulance-picker">Other ID <input id="ambulanceIdInput" placeholder="e.g. AMB-001" required /></label><button type="submit">View</button></form>
-            <button id="refreshButton" type="button">Refresh</button>
-          </div>
-        </header>
-
-        <section class="connection-row" aria-live="polite">
-          <span class="status-dot" id="statusDot"></span>
-          <strong id="connectionText">Connecting to cloud…</strong>
-          <span class="divider"></span>
-          <span id="lastUpdated">No telemetry received</span>
-          <span class="simulation-badge">ESP32 OBSERVATIONS</span>
-        </section>
-
-        <section class="overview-grid" aria-label="Current telemetry">
-          <article class="hero-card">
-            <div class="card-heading"><div><span class="eyebrow">Selected unit</span><h2 id="unitName">—</h2></div></div>
-            <p class="hero-copy">Latest ESP32 observations for the active trip.</p>
-            <div class="source-row"><span>Source</span><strong id="sourceLabel">Waiting for data</strong></div>
+      <header class="page-heading">
+        <h1 id="pageTitle" tabindex="-1">Command centre</h1>
+        <div class="controls">
+          <label>Ambulance <select id="ambulanceSelect"></select></label>
+          <form id="findAmbulance"><label>Other ID <input id="ambulanceIdInput" placeholder="AMB-001" required /></label><button type="submit">View</button></form>
+          <button id="refreshButton" type="button">Refresh</button>
+        </div>
+      </header>
+      <div class="status-line">
+        <span role="status"><i id="statusDot" class="status-dot"></i><strong id="connectionText">Connecting to cloud…</strong></span>
+        <span id="storageLabel">Checking storage…</span>
+        <span id="lastUpdated">No telemetry received</span>
+      </div>
+      <section id="commandPage" aria-label="Command centre">
+        <div class="section-head"><h2>Vitals and trends</h2><span id="trendWindow">No observations yet</span></div>
+        <div class="vitals">
+          <article class="vital heart">
+            <h3>Heart rate</h3>
+            <div class="measure"><strong id="heartRate">—</strong> BPM</div>
+            <p id="heartStatus">Awaiting observation</p>
+            <canvas id="heartRateChart" role="img" aria-label="Heart rate trend in BPM"></canvas>
           </article>
-          <article class="metric-card heart"><span class="metric-icon">♥</span><span class="metric-label">Heart rate</span><strong id="heartRate">—</strong><span class="metric-unit">BPM</span><span class="metric-foot" id="heartStatus">Awaiting reading</span></article>
-          <article class="metric-card oxygen"><span class="metric-icon">◌</span><span class="metric-label">Oxygen saturation</span><strong id="spo2">—</strong><span class="metric-unit">SpO₂ %</span><span class="metric-foot" id="spo2Status">Awaiting reading</span></article>
-          <article class="metric-card temperature"><span class="metric-icon">♨</span><span class="metric-label">Temperature</span><strong id="temperature">—</strong><span class="metric-unit">°C</span><span class="metric-foot" id="temperatureStatus">Awaiting reading</span></article>
-        </section>
-
-        <section class="information-grid" id="trends">
-          <article class="panel trend-panel"><div class="panel-title"><div><span class="eyebrow">Last readings</span><h2>Vital trends</h2></div><span class="muted" id="trendWindow">No readings yet</span></div><div class="trend-charts">
-<section class="trend-chart"><h3><i class="legend-heart"></i>Heart rate <span>BPM</span></h3><canvas id="heartRateChart" role="img" aria-label="Heart rate trend in beats per minute"></canvas></section>
-<section class="trend-chart"><h3><i class="legend-oxygen"></i>SpO₂ <span>%</span></h3><canvas id="spo2Chart" role="img" aria-label="Oxygen saturation trend in percent"></canvas></section>
-<section class="trend-chart"><h3><i class="legend-temperature"></i>Temperature <span>°C</span></h3><canvas id="temperatureChart" role="img" aria-label="Temperature trend in degrees Celsius"></canvas></section>
-</div></article>
-          <aside class="panel readiness-panel"><span class="eyebrow">Care readiness</span><h2>Arrival information</h2><div class="availability"><span class="availability-icon">⌖</span><div><strong id="locationTitle">Location unavailable</strong><p id="locationDetails">Waiting for a phone GPS update.</p><p id="locationAge"></p></div></div><div class="availability"><span class="availability-icon">⏱</span><div><strong id="etaTitle">ETA unavailable</strong><p id="etaDetails">Waiting for a route estimate.</p><p id="routeAge"></p></div></div><div class="availability"><span class="availability-icon">⌁</span><div><strong>ML assessment unavailable</strong><p>No prediction is generated by the current test feed.</p></div></div></aside>
-        </section>
-
-        <section class="panel timeline-panel" id="timeline"><div class="panel-title"><div><span class="eyebrow">Cloud history</span><h2>Recent telemetry</h2></div><span class="muted">Newest observation first</span></div><div class="table-wrap"><table><thead><tr><th>Observed</th><th>Metric</th><th>Value</th><th>Source</th></tr></thead><tbody id="readingsBody"><tr><td colspan="4" class="empty">Waiting for cloud telemetry…</td></tr></tbody></table></div></section>
+          <article class="vital oxygen">
+            <h3>Oxygen saturation</h3>
+            <div class="measure"><strong id="spo2">—</strong> %</div>
+            <p id="spo2Status">Awaiting observation</p>
+            <canvas id="spo2Chart" role="img" aria-label="Oxygen saturation trend in %"></canvas>
+          </article>
+          <article class="vital temperature">
+            <h3>Temperature</h3>
+            <div class="measure"><strong id="temperature">—</strong> °C</div>
+            <p id="temperatureStatus">Awaiting observation</p>
+            <canvas id="temperatureChart" role="img" aria-label="Temperature trend in °C"></canvas>
+          </article>
+        </div>
+        <div class="section-head"><h2>Arrival information</h2></div>
+        <div class="arrival panel">
+          <section><h3>Selected ambulance</h3><strong id="unitName">—</strong><p id="sourceLabel">Waiting for data</p></section>
+          <section><h3>GPS</h3><strong id="locationTitle">Location unavailable</strong><p id="locationDetails">Waiting for a phone GPS update.</p><small id="locationAge"></small></section>
+          <section><h3>Route estimate</h3><strong id="etaTitle">ETA unavailable</strong><p id="etaDetails">Waiting for a route estimate.</p><small id="routeAge"></small></section>
+        </div>
+      </section>
+      <section id="readingsPage" aria-label="Recent readings" hidden>
+        <div class="section-head"><h2>Active trip observations</h2><span>Newest first</span></div>
+        <div class="panel table-wrap"><table aria-label="Recent readings for the selected ambulance"><thead><tr><th>Observed</th><th>Metric</th><th>Value</th><th>Source</th></tr></thead>
+          <tbody id="readingsBody"><tr><td colspan="4" class="empty">Waiting for cloud telemetry…</td></tr></tbody>
+        </table></div>
       </section>
     </main>
     <template id="rowTemplate"><tr><td class="reading-time"></td><td class="reading-metric"></td><td class="reading-value"></td><td><span class="reading-source"></span></td></tr></template>
