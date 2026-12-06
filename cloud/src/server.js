@@ -17,7 +17,7 @@ const readJson = async (request) => {
   return JSON.parse(body || '{}');
 };
 
-export function createApi({ store, routeService, routeTimeoutMs, telemetryToken, mqttStatus, gatewayApiToken, dashboardApiToken }) {
+export function createApi({ store, routeService, routeTimeoutMs, telemetryToken, mqttStatus, gatewayApiToken, dashboardApiToken, modelServiceUrl = null }) {
   const accessEnabled = Boolean(gatewayApiToken || dashboardApiToken);
   if (accessEnabled && (!gatewayApiToken || !dashboardApiToken || gatewayApiToken === dashboardApiToken)) {
     throw new Error('Set distinct GATEWAY_API_TOKEN and DASHBOARD_API_TOKEN values, or leave both unset for local development.');
@@ -28,6 +28,16 @@ export function createApi({ store, routeService, routeTimeoutMs, telemetryToken,
   const routes = createRouteCache({ routeService: routeService ?? { enabled: false }, routeTimeoutMs });
   events.setMaxListeners(0);
   const ingestObservation = createObservationIngestion({ store, onObservation: (observation) => events.emit('deviceObservation', observation) });
+  const predict = async (reading) => {
+    const response = await fetch(new URL('/predict', modelServiceUrl), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(reading), signal: AbortSignal.timeout(3000),
+    });
+    if (!response.ok) throw new Error(`Model service returned ${response.status}`);
+    const result = await response.json();
+    if (result.readingId !== reading.readingId) throw new Error('Model service returned a different reading.');
+    return result;
+  };
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, `http://${request.headers.host}`);
     response.setHeader('Access-Control-Allow-Origin', '*');
@@ -47,12 +57,51 @@ export function createApi({ store, routeService, routeTimeoutMs, telemetryToken,
         const provided = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
         const isLocationRead = request.method === 'GET' && /^\/api\/ambulances\/[^/]+\/location$/.test(url.pathname);
         const isGatewayWrite = request.method === 'POST' && /^\/api\/ambulances\/[^/]+\/(location|trip\/(start|end))$/.test(url.pathname);
-        const isDashboardRead = request.method === 'GET' && (url.pathname === '/api/ambulances' || url.pathname === '/api/stream' || /^\/api\/ambulances\/[^/]+\/(location|observations)$/.test(url.pathname));
-        const allowed = (isDashboardRead && matchesToken(provided, dashboardApiToken)) ||
+        const isDashboardRead = request.method === 'GET' && (url.pathname === '/api/ambulances' || url.pathname === '/api/stream' || /^\/api\/ambulances\/[^/]+\/(location|observations|prediction)$/.test(url.pathname));
+        const isDemoPrediction = request.method === 'POST' && url.pathname === '/api/demo/alert-example';
+        const allowed = ((isDashboardRead || isDemoPrediction) && matchesToken(provided, dashboardApiToken)) ||
           ((isGatewayWrite || isLocationRead) && matchesToken(provided, gatewayApiToken));
         if (!allowed) return json(response, 401, { error: 'Unauthorized' });
       }
       if (request.method === 'GET' && url.pathname === '/api/ambulances') return json(response, 200, { ambulances: await store.listAmbulances() });
+      if (request.method === 'POST' && url.pathname === '/api/demo/alert-example') {
+        if (!modelServiceUrl) return json(response, 503, { error: 'Model service is not configured.' });
+        const reading = { schemaVersion: 1, readingId: randomUUID(), ambulanceId: 'DEMO-EXAMPLE', observedAt: new Date().toISOString(), metrics: { heartRateBpm: 120, spo2Percent: 97, temperatureC: 36.8 }, source: { type: 'simulation', label: 'Alert example' } };
+        try { return json(response, 200, { reading, prediction: await predict(reading) }); }
+        catch (error) { console.warn(`Example prediction unavailable: ${error.message}`); return json(response, 503, { error: 'Model service unavailable.' }); }
+      }
+      const predictionMatch = url.pathname.match(/^\/api\/ambulances\/([^/]+)\/prediction$/);
+      if (request.method === 'GET' && predictionMatch) {
+        const ambulanceId = decodeURIComponent(predictionMatch[1]);
+        const trip = await store.tripState(ambulanceId);
+        if (trip?.status !== 'active') return json(response, 200, { status: 'unavailable', reason: 'No active trip.' });
+        const observations = await store.deviceHistory(ambulanceId, trip.tripId, 100);
+        const metrics = {}, observationIds = {}, observedAtByMetric = {};
+        const selected = [];
+        const supported = ['heartRateBpm', 'spo2Percent', 'temperatureC'];
+        for (const item of [...observations].sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt) || String(b.readingId).localeCompare(String(a.readingId)))) {
+          if (item.ambulanceId !== ambulanceId || item.tripId !== trip.tripId || !supported.includes(item.metric) || Object.hasOwn(metrics, item.metric)) continue;
+          metrics[item.metric] = item.value;
+          observationIds[item.metric] = item.readingId;
+          observedAtByMetric[item.metric] = item.observedAt;
+          selected.push(item);
+        }
+        const metadata = { tripId: trip.tripId, observationIds, observedAtByMetric };
+        if (!selected.length) return json(response, 200, { status: 'unavailable', ...metadata, reason: 'No observations for the active trip.' });
+        if (selected.some(item => item.source?.type !== 'ble' || item.source?.simulated !== true)) return json(response, 200, { status: 'unavailable', ...metadata, reason: 'Only simulated observations are supported.' });
+        if (!modelServiceUrl) return json(response, 200, { status: 'unavailable', ...metadata, reason: 'Model service is not configured.' });
+        const reading = { schemaVersion: 1, readingId: createHash('sha256').update(JSON.stringify([trip.tripId, observationIds])).digest('hex'), ambulanceId, observedAt: selected[0].observedAt, metrics, source: { type: 'simulation', label: 'Simulated BLE observations' } };
+        try {
+          const result = await predict(reading);
+          const currentTrip = await store.tripState(ambulanceId);
+          if (currentTrip?.status !== 'active' || currentTrip.tripId !== trip.tripId) return json(response, 200, { status: 'unavailable', reason: 'Trip changed while predicting.' });
+          return json(response, 200, { ...result, status: 'available', ...metadata });
+        } catch (error) {
+          if (error instanceof StorageUnavailableError) throw error;
+          console.warn(`Simulation model service unavailable: ${error.message}`);
+          return json(response, 200, { status: 'unavailable', ...metadata, reason: 'Model service unavailable.' });
+        }
+      }
       const matches = url.pathname.match(/^\/api\/ambulances\/([^/]+)\/observations$/);
       if (request.method === 'GET' && matches) {
         const ambulanceId = decodeURIComponent(matches[1]);

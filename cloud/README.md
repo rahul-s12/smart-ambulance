@@ -32,9 +32,9 @@ This is the MongoDB-backed backend for the hospital dashboard. It receives indiv
 - Confirm application-level acceptance after durable storage and return defined rejection reasons for invalid messages.
 - Keep historical replay separate from the latest reading so delayed uploads do not replace newer state.
 - Apply configurable demonstration rules and deliver results to the phone and dashboard.
-- Calculate route distance and ETA through OSRM when configured. Alerts and predictions remain future work.
+- Calculate route distance and ETA through OSRM when configured. Research-only predictions are optional; telemetry ingestion does not depend on the model service.
 
-Training and evaluation code may be placed in this existing folder when that work begins. Keep its execution and dependencies distinct from the running ingestion path; a model is not required for the first telemetry milestone.
+Training and evaluation code is in `ml/`. Keep its execution and dependencies distinct from the running ingestion path; a model is not required for the first telemetry milestone.
 
 ## Run locally
 
@@ -55,9 +55,27 @@ The backend defaults to IPv4 (`MONGODB_IP_FAMILY=4`) because recent Node release
 | `GET /health` | Reports backend and storage status. |
 | `GET /api/ambulances` | Lists ambulances with a trip record and their trip status. |
 | `GET /api/ambulances/{id}/observations?limit=30` | Returns recent ESP32 observations for the active trip, newest observed time first. Returns an empty list if no trip is active. |
+| `GET /api/ambulances/{id}/prediction` | Research-only model results for the active trip's latest simulated per-metric observations, with observation IDs and times. |
+| `POST /api/demo/alert-example` | Predicts a synthetic example without storing it. |
 | `GET /api/stream` | Server-sent `device-observation`, `location`, and `trip` events. |
 
 The former `/api/telemetry`, `/latest`, and `/readings` simulator endpoints have been retired. Old `telemetry_readings` data is left in MongoDB but is not exposed as device observations.
+
+## Simulation model integration
+
+This prototype connects the latest per-metric BLE observations from the active trip to an optional Python model service. It accepts **simulated BLE observations only** (`source.type: "ble"`, `source.simulated: true`). It adapts those values to the existing simulation-only Python input schema without changing the stored observation provenance. Real observations are refused. The existing dataset's alerts appear to be derived from the input measurements; these outputs are demonstrations of label reproduction, not validated clinical predictions. Do not use them for diagnosis, treatment, or emergency decisions.
+
+For the dashboard demonstration, the existing binary alert labels High, Low, and Abnormal are displayed as **Critical · demo**, while Normal remains Normal. The original model label remains visible beside the reading time and in the API. This is only a display mapping, not a model trained to assess critical severity. It must not be used to infer clinical urgency. The source dataset does not contain moderate or critical labels.
+
+The earlier notebook's models require five vital-sign inputs and cannot be deployed unchanged on this feed. The training script builds three separate pipelines, each using only its matching vital. It makes a stratified 80/20 split and compares logistic regression, random forest, gradient boosting and XGBoost using three-fold cross-validation on up to 12,000 training records. For each algorithm it searches three configurations. It selects the lowest median single-reading prediction time among candidates within 0.002 macro-F1 of the best validation score, measured on the training subset. Timing varies by machine and is not an end-to-end latency guarantee. It then fits the selected model on the full training split and evaluates it on the untouched test split. Results and candidate comparisons are saved in `ml/models/evaluation.json` and `ml/models/model_comparison.json`. Model selection does not use test metrics. The resulting models must be validated on independent, representative data before any other use.
+
+1. Create a Python environment and install `pip install -r ml/requirements.txt`.
+2. Train from the labeled workbook: `python ml/train.py /path/to/patients_data_with_alerts.xlsx` (on Windows put the path in quotes). Models and evaluation are written to the ignored `ml/models/` directory. Keep the same package versions for training and serving, and load model files only from trusted sources.
+3. In a separate terminal, run `python ml/model_service.py`. It listens on loopback port 8001. `MODEL_PORT` and `MODEL_DIR` can override the port and model directory.
+4. Add `MODEL_SERVICE_URL=http://127.0.0.1:8001` to the cloud service's `.env`, then start the cloud service and dashboard as usual. The prediction endpoint reads up to 100 observations in the active trip and selects the newest available observation of each metric. Each metric keeps its own reading ID and timestamp; values may have different observation times. Missing metrics remain unavailable. It never reads retired simulator history. When the model service or a model is unavailable, the dashboard says so; telemetry ingestion continues.
+
+The model service currently runs locally on the same host as the Node process. It has no authentication or encryption and must not be exposed to an untrusted network. The backend retains the separate gateway, dashboard and ingestion token controls documented below. The prediction and synthetic-example endpoints use the dashboard token when access control is enabled. Neither is ready for real patient data or cloud deployment without secure networking, access controls, monitoring, validation and a deployment plan. Do not commit credentials, data, or serialized models.
+
 
 ## BLE device observation ingestion
 
@@ -147,4 +165,4 @@ Document required configuration names when implemented. Keep actual credentials,
 
 ## Current state
 
-MongoDB stores device observations. The phone publishes over MQTT, with an opt-in insecure CoAP fallback for isolated demonstrations. Alerts and ML remain future work.
+MongoDB stores device observations. The phone publishes over MQTT, with an opt-in insecure CoAP fallback for isolated demonstrations. Research-only ML classifies active-trip simulated observations; the dashboard displays matching results and demo alerts. See [AI and live vitals setup](../docs/live-ai-setup.md) for the launcher, hardware-free preview, and phone/ESP32 setup.
