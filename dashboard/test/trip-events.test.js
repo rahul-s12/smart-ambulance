@@ -50,6 +50,10 @@ test('dashboard clears ended trips and ignores late locations', async () => {
   stream.emit('device-observation', { ...reading, readingId: 'oxygen', metric: 'spo2Percent', value: 98 });
   assert.equal(element('#spo2').textContent, '98');
   assert.equal(element('#temperature').textContent, '—');
+  stream.emit('device-observation', { ...reading, readingId: 'demo', value: 120, observedAt: '2026-11-12T12:00:01.000Z', source: { type: 'app-demo', simulated: true } });
+  assert.equal(element('#heartRate').textContent, '120');
+  assert.match(element('#heartStatus').textContent, /App demo/);
+  assert.match(element('#sourceLabel').textContent, /App demo/);
   stream.emit('trip', { ...trip, status: 'ended' });
   assert.equal(element('#heartRate').textContent, '—');
   stream.emit('device-observation', reading);

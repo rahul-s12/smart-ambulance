@@ -59,7 +59,7 @@ function renderReadings(readings) {
 const metricNames = { heartRateBpm: 'Heart rate', spo2Percent: 'SpO₂', temperatureC: 'Temperature' };
 const metricUnits = { heartRateBpm: 'BPM', spo2Percent: '%', temperatureC: '°C' };
 const metricName = (name) => metricNames[name] ?? 'Unknown';
-const sourceName = (reading) => reading.source?.simulated === true ? 'ESP32 · simulated' : reading.source?.simulated === false ? 'ESP32 · device' : 'ESP32 · source unknown';
+const sourceName = (reading) => reading.source?.type === 'app-demo' ? 'App demo · simulated' : reading.source?.simulated === true ? 'ESP32 · simulated' : reading.source?.simulated === false ? 'ESP32 · device' : 'ESP32 · source unknown';
 const formatObservation = (reading) => `${reading.metric === 'temperatureC' ? reading.value.toFixed(1) : reading.value} ${metricUnits[reading.metric] ?? ''}`;
 function renderLatest() {
   $('#unitName').textContent = state.ambulanceId ?? '—';
@@ -97,7 +97,7 @@ function renderLocation(location) {
   $('#routeAge').textContent = `Route calculated: ${age(route.routedAt)}`;
 }
 function setObservations(observations) {
-  state.readings = observations.filter((item) => item.ambulanceId === state.ambulanceId && item.tripId === state.trip?.tripId && item.source?.type === 'ble' && Object.hasOwn(metricNames, item.metric) && Number.isFinite(item.value) && Number.isFinite(Date.parse(item.observedAt)))
+  state.readings = observations.filter((item) => item.ambulanceId === state.ambulanceId && item.tripId === state.trip?.tripId && (item.source?.type === 'ble' || (item.source?.type === 'app-demo' && item.source.simulated === true)) && Object.hasOwn(metricNames, item.metric) && Number.isFinite(item.value) && Number.isFinite(Date.parse(item.observedAt)))
     .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt) || String(b.readingId).localeCompare(String(a.readingId))).slice(0, 100);
   renderLatest(); renderReadings(state.readings);
 }
