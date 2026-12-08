@@ -214,3 +214,7 @@ Before moving to another branch, test on the phone:
    observations may finish uploading. Start another trip and verify it works.
 8. Deny GPS permission or disable phone location, then restore it and use Retry
    GPS. Check the interface at large text size and in both orientations.
+
+### App-generated abnormal demonstration
+
+For a simulated-data demonstration, append `--dart-define=ENABLE_APP_DEMO=true` to the usual configured Flutter run command. During a trip, tap the demo button for a ten-second sequence, or hold it for longer than half a second and release to stop. The app stops the sequence if it leaves the foreground or the trip ends. The app-generated readings are separately identified as `app-demo`, travel through the same durable upload queue, and are labelled on the dashboard. Simulated ESP32 readings are temporarily suppressed in the app during the sequence and resume afterward. Already queued readings may arrive later. The control is disabled by default and the model output is only for a research demonstration.

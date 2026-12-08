@@ -50,10 +50,16 @@ class GatewayView extends StatelessWidget {
     this.onRetryLocation,
     this.telemetryReceiving = false,
     this.telemetryUploadStatus = 'Telemetry upload unavailable.',
+    this.onDemoPress,
+    this.onDemoRelease,
+    this.onDemoCancel,
+    this.demoActive = false,
   });
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode>? onThemeChanged;
   final bool tripBusy, telemetryReceiving;
+  final bool demoActive;
+  final VoidCallback? onDemoPress, onDemoRelease, onDemoCancel;
   final VoidCallback? onRetryLocation;
   final String status;
   final bool connected, scanning, connecting, disconnecting, scanCompleted;
@@ -352,6 +358,20 @@ class GatewayView extends StatelessWidget {
             ),
           ),
         ),
+        if (onDemoPress != null) ...[
+          const SizedBox(height: 16),
+          Listener(
+            onPointerDown: (_) => onDemoPress?.call(),
+            onPointerUp: (_) => onDemoRelease?.call(),
+            onPointerCancel: (_) => onDemoCancel?.call(),
+            child: OutlinedButton.icon(
+              onPressed: () {},
+              icon: const Icon(Icons.science_outlined),
+              label: Text(demoActive ? 'Demo readings active' : 'Tap or hold for abnormal demo'),
+            ),
+          ),
+          Text('Simulated app-generated readings only.', style: Theme.of(context).textTheme.bodySmall),
+        ],
         if (!connected || connecting) ...[
           const SizedBox(height: 16),
           _connection(context),
