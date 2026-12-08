@@ -54,6 +54,18 @@
             <canvas id="temperatureChart" role="img" aria-label="Temperature trend in °C"></canvas>
           </article>
         </div>
+        <div class="section-head"><h2>Arrival information</h2></div>
+        <div class="arrival panel">
+          <section><h3>Selected ambulance</h3><strong id="unitName">—</strong><p id="sourceLabel">Waiting for data</p></section>
+          <section><h3>GPS</h3><strong id="locationTitle">Location unavailable</strong><p id="locationDetails">Waiting for a phone GPS update.</p><small id="locationAge"></small></section>
+          <section><h3>Route estimate</h3><strong id="etaTitle">ETA unavailable</strong><p id="etaDetails">Waiting for a route estimate.</p><small id="routeAge"></small></section>
+        </div>
+      </section>
+      <section id="readingsPage" aria-label="Recent readings" hidden>
+        <div class="section-head"><h2>Active trip observations</h2><span>Newest first</span></div>
+        <div class="panel table-wrap"><table aria-label="Recent readings for the selected ambulance"><thead><tr><th>Observed</th><th>Metric</th><th>Value</th><th>Source</th></tr></thead>
+          <tbody id="readingsBody"><tr><td colspan="4" class="empty">Waiting for cloud telemetry…</td></tr></tbody>
+        </table></div>
         <div class="panel model-summary">
           <div class="model-summary-heading"><h2>Model status</h2><strong id="overallStatus">Unavailable</strong></div>
           <p id="overallReason"></p>
@@ -67,18 +79,6 @@
             <p><strong>Temperature</strong> <span id="temperatureEvaluation">Evaluation unavailable</span></p>
           </details>
         </div>
-        <div class="section-head"><h2>Arrival information</h2></div>
-        <div class="arrival panel">
-          <section><h3>Selected ambulance</h3><strong id="unitName">—</strong><p id="sourceLabel">Waiting for data</p></section>
-          <section><h3>GPS</h3><strong id="locationTitle">Location unavailable</strong><p id="locationDetails">Waiting for a phone GPS update.</p><small id="locationAge"></small></section>
-          <section><h3>Route estimate</h3><strong id="etaTitle">ETA unavailable</strong><p id="etaDetails">Waiting for a route estimate.</p><small id="routeAge"></small></section>
-        </div>
-      </section>
-      <section id="readingsPage" aria-label="Recent readings" hidden>
-        <div class="section-head"><h2>Active trip observations</h2><span>Newest first</span></div>
-        <div class="panel table-wrap"><table aria-label="Recent readings for the selected ambulance"><thead><tr><th>Observed</th><th>Metric</th><th>Value</th><th>Source</th></tr></thead>
-          <tbody id="readingsBody"><tr><td colspan="4" class="empty">Waiting for cloud telemetry…</td></tr></tbody>
-        </table></div>
       </section>
     </main>
     <div id="alertPopup" class="panel alert-popup" hidden role="status"><strong>Simulated model alert</strong><p id="alertPopupMessage"></p><p id="alertPopupTime"></p><button id="alertPopupClose" type="button">Dismiss</button></div>
