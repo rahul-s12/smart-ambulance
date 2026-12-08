@@ -19,7 +19,7 @@ export function validateDeviceObservation(value) {
   if (!metrics.has(value.metric)) errors.push('metric must be heartRateBpm, spo2Percent, or temperatureC.');
   if (!Number.isFinite(value.value)) errors.push('value must be a finite number.');
   if (value.unit !== metrics.get(value.metric) || !metrics.has(value.metric)) errors.push('unit must match metric.');
-  if (value.source?.type !== 'ble' || typeof value.source?.simulated !== 'boolean') errors.push('source must identify BLE and whether the measurement is simulated.');
+  if (!['ble', 'app-demo'].includes(value.source?.type) || typeof value.source?.simulated !== 'boolean' || (value.source?.type === 'app-demo' && value.source.simulated !== true)) errors.push('source must identify BLE or simulated app-demo observations.');
   return errors;
 }
 
@@ -29,7 +29,7 @@ export function normalizeDeviceObservation(value) {
     tripId: value.tripId, deviceId: value.deviceId,
     observedAt: new Date(value.observedAt).toISOString(), metric: value.metric,
     value: value.value, unit: value.unit,
-    source: { type: 'ble', simulated: value.source.simulated },
+    source: { type: value.source.type, simulated: value.source.simulated },
   };
   return { ...observation, fingerprint: createHash('sha256').update(JSON.stringify(observation)).digest('hex') };
 }

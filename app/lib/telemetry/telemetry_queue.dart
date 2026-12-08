@@ -121,11 +121,12 @@ class TelemetryQueue extends ChangeNotifier {
 
   String _newId() => List.generate(16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
 
-  void record({required String ambulanceId, required String tripId, required String deviceId, required SensorObservation reading}) {
+  void record({required String ambulanceId, required String tripId, required String deviceId, required SensorObservation reading, bool appDemo = false}) {
+    if (appDemo && !reading.simulated) throw ArgumentError('App demo readings must be simulated.');
     final observation = <String, Object?>{
       'schemaVersion': 1, 'readingId': _newId(), 'ambulanceId': ambulanceId.trim(), 'tripId': tripId,
       'deviceId': deviceId, 'observedAt': DateTime.fromMillisecondsSinceEpoch(reading.observedAt.millisecondsSinceEpoch, isUtc: true).toIso8601String(),
-      'metric': reading.metric, 'value': reading.value, 'unit': reading.unit, 'source': {'type': 'ble', 'simulated': reading.simulated},
+      'metric': reading.metric, 'value': reading.value, 'unit': reading.unit, 'source': {'type': appDemo ? 'app-demo' : 'ble', 'simulated': reading.simulated},
     };
     _writes = _writes.then((_) async {
       await _store.add(observation);

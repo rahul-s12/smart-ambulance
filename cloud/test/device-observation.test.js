@@ -53,3 +53,11 @@ test('device ingestion authenticates, validates, and acknowledges durable idempo
   store.primaryAvailable = false;
   assert.equal((await post({ ...observation, readingId: 'reading-2' })).status, 503);
 });
+
+test('app demo source stays identifiable and cannot claim real observations', async () => {
+  const { validateDeviceObservation, normalizeDeviceObservation } = await import('../src/device-observation.js');
+  const example = { ...observation, readingId: 'demo-1', source: { type: 'app-demo', simulated: true } };
+  assert.deepEqual(validateDeviceObservation(example), []);
+  assert.deepEqual(normalizeDeviceObservation(example).source, { type: 'app-demo', simulated: true });
+  assert.ok(validateDeviceObservation({ ...example, source: { type: 'app-demo', simulated: false } }).length > 0);
+});

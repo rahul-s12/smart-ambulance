@@ -48,6 +48,15 @@ test('prediction adapts latest per-metric simulated observations from the active
   assert.equal(data.predictions.heart_rate.label, 'Normal');
 });
 
+test('prediction accepts simulated app-demo observations', async t => {
+  const modelServiceUrl = await model(t, reading => assert.equal(reading.metrics.heartRateBpm, 120));
+  const testStore = { ...store, deviceHistory: async () => [{ ...observation, value: 120, source: { type: 'app-demo', simulated: true } }] };
+  const { server } = createApi({ store: testStore, modelServiceUrl });
+  const data = await (await fetch(`${await listen(server, t)}/api/ambulances/A1/prediction`)).json();
+  assert.equal(data.status, 'available');
+  assert.equal(data.predictions.heart_rate.label, 'High');
+});
+
 test('prediction refuses real observations without falling back to older simulated data', async t => {
   const { server } = createApi({ store });
   const base = await listen(server, t);

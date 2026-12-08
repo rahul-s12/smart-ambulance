@@ -88,7 +88,7 @@ export function createApi({ store, routeService, routeTimeoutMs, telemetryToken,
         }
         const metadata = { tripId: trip.tripId, observationIds, observedAtByMetric };
         if (!selected.length) return json(response, 200, { status: 'unavailable', ...metadata, reason: 'No observations for the active trip.' });
-        if (selected.some(item => item.source?.type !== 'ble' || item.source?.simulated !== true)) return json(response, 200, { status: 'unavailable', ...metadata, reason: 'Only simulated observations are supported.' });
+        if (selected.some(item => !['ble', 'app-demo'].includes(item.source?.type) || item.source?.simulated !== true)) return json(response, 200, { status: 'unavailable', ...metadata, reason: 'Only simulated observations are supported.' });
         if (!modelServiceUrl) return json(response, 200, { status: 'unavailable', ...metadata, reason: 'Model service is not configured.' });
         const reading = { schemaVersion: 1, readingId: createHash('sha256').update(JSON.stringify([trip.tripId, observationIds])).digest('hex'), ambulanceId, observedAt: selected[0].observedAt, metrics, source: { type: 'simulation', label: 'Simulated BLE observations' } };
         try {

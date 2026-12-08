@@ -36,21 +36,25 @@
             <h3>Heart rate</h3>
             <div class="measure"><strong id="heartRate">—</strong> BPM</div>
             <p id="heartStatus">Awaiting observation</p>
+            <p id="heartChange"></p><p>Model: <strong id="heartPrediction">Unavailable</strong></p><p id="heartPredictionTime"></p><p id="heartEvaluation"></p>
             <canvas id="heartRateChart" role="img" aria-label="Heart rate trend in BPM"></canvas>
           </article>
           <article class="vital oxygen">
             <h3>Oxygen saturation</h3>
             <div class="measure"><strong id="spo2">—</strong> %</div>
             <p id="spo2Status">Awaiting observation</p>
+            <p id="spo2Change"></p><p>Model: <strong id="spo2Prediction">Unavailable</strong></p><p id="spo2PredictionTime"></p><p id="spo2Evaluation"></p>
             <canvas id="spo2Chart" role="img" aria-label="Oxygen saturation trend in %"></canvas>
           </article>
           <article class="vital temperature">
             <h3>Temperature</h3>
             <div class="measure"><strong id="temperature">—</strong> °C</div>
             <p id="temperatureStatus">Awaiting observation</p>
+            <p id="temperatureChange"></p><p>Model: <strong id="temperaturePrediction">Unavailable</strong></p><p id="temperaturePredictionTime"></p><p id="temperatureEvaluation"></p>
             <canvas id="temperatureChart" role="img" aria-label="Temperature trend in °C"></canvas>
           </article>
         </div>
+        <div class="panel model-summary"><h2>Simulated-data model results</h2><p id="predictionStatus">Waiting for observations.</p><p id="modelMode">Live trip observations</p><strong id="overallStatus">Unavailable</strong><p id="overallReason"></p><p id="overallTime"></p><p>Research demonstration only; not a clinical assessment.</p></div>
         <div class="section-head"><h2>Arrival information</h2></div>
         <div class="arrival panel">
           <section><h3>Selected ambulance</h3><strong id="unitName">—</strong><p id="sourceLabel">Waiting for data</p></section>
@@ -65,6 +69,7 @@
         </table></div>
       </section>
     </main>
+    <div id="alertPopup" class="panel alert-popup" hidden role="status"><strong>Simulated model alert</strong><p id="alertPopupMessage"></p><p id="alertPopupTime"></p><button id="alertPopupClose" type="button">Dismiss</button></div>
     <template id="rowTemplate"><tr><td class="reading-time"></td><td class="reading-metric"></td><td class="reading-value"></td><td><span class="reading-source"></span></td></tr></template>
     <script type="module" src="app.js"></script>
   </body>

@@ -78,3 +78,9 @@ td { border-top: 1px solid var(--line); font-size: 14px; }
   main { padding-top: 18px; }
   td, th { font-size: 12px; padding: 8px; }
 }
+
+.model-summary { margin-top: 16px; padding: 16px; }
+.model-summary p { color: var(--muted); font-size: 13px; margin-top: 5px; }
+.alert-popup { position: fixed; right: 20px; bottom: 20px; max-width: 360px; padding: 16px; border-color: #ff786b; z-index: 5; }
+.alert-popup p { margin: 6px 0; }
+[hidden] { display: none !important; }

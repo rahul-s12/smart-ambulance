@@ -57,6 +57,15 @@ class IndividuallyGatedSender implements ObservationSender {
 }
 
 void main() {
+  test('app demo readings retain a separate simulated source', () async {
+    final store = MemoryStore();
+    final queue = TelemetryQueue(store, Sender()..offline = true);
+    await queue.initialize();
+    queue.record(ambulanceId: 'AMB-1', tripId: 'trip-1', deviceId: 'app-demo', appDemo: true, reading: SensorObservation(metric: 'heartRateBpm', value: 120, unit: 'bpm', observedAt: DateTime.now(), simulated: true));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(store.items.single['source'], {'type': 'app-demo', 'simulated': true});
+    queue.dispose();
+  });
   test('preserves adapter source metadata and timestamp in queued payload', () async {
     final store = MemoryStore();
     final sender = Sender()..offline = true;

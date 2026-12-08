@@ -9,6 +9,7 @@ import 'gateway_view.dart';
 import 'app_theme.dart';
 import 'ble/connection_flow.dart';
 import 'observations/simulated_esp32_adapter.dart';
+import 'observations/sensor_observation.dart';
 import 'location/location_tracker.dart';
 import 'location/location_upload.dart';
 import 'trip/trip_controller.dart';
@@ -102,7 +103,7 @@ class GatewayPage extends StatefulWidget {
   State<GatewayPage> createState() => _GatewayPageState();
 }
 
-class _GatewayPageState extends State<GatewayPage> {
+class _GatewayPageState extends State<GatewayPage> with WidgetsBindingObserver {
   final _devices = <ScanResult>[];
   final _sensorAdapter = const SimulatedEsp32Adapter();
   final _locationTracker = LocationTracker();
@@ -131,6 +132,9 @@ class _GatewayPageState extends State<GatewayPage> {
   bool _controlPending = false;
   Timer? _controlFeedbackTimer;
   Timer? _telemetryRetryTimer;
+  Timer? _demoTimer;
+  Timer? _demoStopTimer;
+  DateTime? _demoPressedAt;
   DateTime? _lastObservationAt;
   int? _pendingCommand;
   bool _healthReady = false;
@@ -163,6 +167,7 @@ class _GatewayPageState extends State<GatewayPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _locationTracker.addListener(_onLocationChanged);
     _tripController.addListener(_onTripChanged);
     _locationUpload.addListener(_onLocationUploadChanged);
@@ -185,6 +190,7 @@ class _GatewayPageState extends State<GatewayPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _locationTracker
       ..removeListener(_onLocationChanged)
       ..dispose();
@@ -198,6 +204,8 @@ class _GatewayPageState extends State<GatewayPage> {
       ..removeListener(_onTelemetryQueueChanged)
       ..dispose();
     _telemetryRetryTimer?.cancel();
+    _demoTimer?.cancel();
+    _demoStopTimer?.cancel();
     _controlFeedbackTimer?.cancel();
     _scanSubscription?.cancel();
     _connectionSubscription?.cancel();
@@ -205,6 +213,11 @@ class _GatewayPageState extends State<GatewayPage> {
     _controlSubscription?.cancel();
     _device?.disconnect();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && _demoTimer != null) _stopDemo();
   }
 
   bool _isHealthSensor(ScanResult result) =>
@@ -302,6 +315,7 @@ class _GatewayPageState extends State<GatewayPage> {
 
   Future<void> _endTrip() async {
     if (_tripOperationPending) return;
+    _stopDemo();
     setState(() => _tripOperationPending = true);
     try {
       if (!await _locationUpload.endCloudTrip() || !mounted) return;
@@ -612,6 +626,7 @@ class _GatewayPageState extends State<GatewayPage> {
     }
     final reading = _sensorAdapter.decode(frame, receivedAt: DateTime.now());
     if (reading == null) return;
+    if (_demoTimer != null && reading.simulated) return;
     final trip = _tripController.activeTrip;
     final tripId = _locationUpload.activeTripId;
     final deviceId = _device?.remoteId.str;
@@ -636,6 +651,43 @@ class _GatewayPageState extends State<GatewayPage> {
     _pendingCommand = null;
   }
 
+  void _startDemo() {
+    if (!_tripController.isActive || _tripOperationPending || _demoTimer != null) return;
+    _demoPressedAt = DateTime.now();
+    void emit() {
+      final trip = _tripController.activeTrip;
+      final tripId = _locationUpload.activeTripId;
+      if (trip == null || tripId == null) { _stopDemo(); return; }
+      final now = DateTime.now();
+      for (final item in [('heartRateBpm', 120.0, 'bpm'), ('spo2Percent', 85.0, 'percent'), ('temperatureC', 40.0, 'celsius')]) {
+        _telemetryQueue.record(ambulanceId: trip.configuration.ambulanceId, tripId: tripId, deviceId: 'app-demo', appDemo: true, reading: SensorObservation(metric: item.$1, value: item.$2, unit: item.$3, observedAt: now, simulated: true));
+      }
+    }
+    _demoTimer = Timer.periodic(const Duration(seconds: 1), (_) => emit());
+    emit();
+    if (mounted) setState(() {});
+  }
+
+  void _releaseDemo() {
+    final pressed = _demoPressedAt;
+    if (pressed == null || _demoTimer == null) return;
+    if (DateTime.now().difference(pressed) >= const Duration(milliseconds: 500)) {
+      _stopDemo();
+    } else {
+      _demoStopTimer?.cancel();
+      _demoStopTimer = Timer(const Duration(seconds: 10), _stopDemo);
+    }
+  }
+
+  void _stopDemo() {
+    _demoTimer?.cancel();
+    _demoStopTimer?.cancel();
+    _demoTimer = null;
+    _demoStopTimer = null;
+    _demoPressedAt = null;
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) => GatewayView(
     status: _status,
@@ -644,6 +696,10 @@ class _GatewayPageState extends State<GatewayPage> {
     onThemeChanged: widget.onThemeChanged,
     tripBusy: _tripOperationPending || _locationUpload.endPending,
     telemetryReceiving: _receivingTelemetry,
+    onDemoPress: const bool.fromEnvironment('ENABLE_APP_DEMO') ? _startDemo : null,
+    onDemoRelease: _releaseDemo,
+    onDemoCancel: _stopDemo,
+    demoActive: _demoTimer != null,
     onRetryLocation: () {
       final trip = _tripController.activeTrip;
       if (trip != null) _locationTracker.start(notBefore: trip.startedAt);

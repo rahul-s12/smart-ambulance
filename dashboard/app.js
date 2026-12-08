@@ -1,5 +1,7 @@
 const $ = (selector) => document.querySelector(selector);
-const state = { ambulanceId: null, readings: [], location: null, trip: null, stream: null, polling: null, generation: 0, locationRevision: 0, observationRevision: 0, predictionSignature: null, predictionGeneration: 0, example: false, alertStates: {}, alertTimer: null, demoContext: null };
+const state = { ambulanceId: null, readings: [], location: null, trip: null, stream: null, polling: null, generation: 0, locationRevision: 0, observationRevision: 0, predictionSignature: null, predictionGeneration: 0, predictionInFlight: false, predictionRetryAt: 0, predictionObservedAt: null, example: false, alertStates: {}, alertTimer: null, demoContext: null };
+const predictionMaxAgeMs = 120000;
+const isFresh = (observedAt) => Number.isFinite(Date.parse(observedAt)) && Date.now() - Date.parse(observedAt) < predictionMaxAgeMs;
 const metric = (name, value, suffix = '') => { $(name).textContent = value == null ? '—' : `${value}${suffix}`; };
 const dateTime = (value) => new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(value));
 
@@ -59,7 +61,7 @@ function renderReadings(readings) {
 const metricNames = { heartRateBpm: 'Heart rate', spo2Percent: 'SpO₂', temperatureC: 'Temperature' };
 const metricUnits = { heartRateBpm: 'BPM', spo2Percent: '%', temperatureC: '°C' };
 const metricName = (name) => metricNames[name] ?? 'Unknown';
-const sourceName = (reading) => reading.deviceId === 'software-demo-no-hardware' ? 'Software · simulated · no hardware' : reading.source?.simulated === true ? 'ESP32 · simulated' : reading.source?.simulated === false ? 'ESP32 · device' : 'ESP32 · source unknown';
+const sourceName = (reading) => reading.source?.type === 'app-demo' ? 'App demo · simulated' : reading.deviceId === 'software-demo-no-hardware' ? 'Software · simulated · no hardware' : reading.source?.simulated === true ? 'ESP32 · simulated' : reading.source?.simulated === false ? 'ESP32 · device' : 'ESP32 · source unknown';
 const formatObservation = (reading) => `${reading.metric === 'temperatureC' ? reading.value.toFixed(1) : reading.value} ${metricUnits[reading.metric] ?? ''}`;
 function renderLatest() {
   if (state.example) return;
@@ -100,10 +102,11 @@ function renderLocation(location) {
 function setObservations(observations) {
   const context = JSON.stringify([state.ambulanceId, state.trip?.tripId, state.trip?.status]);
   if (context !== state.demoContext) {
-    state.demoContext = context; state.example = false; state.predictionSignature = null; state.predictionGeneration++;
-    resetAlertStates(); $('#exampleButton').textContent = 'Show alert example'; $('#modelMode').textContent = 'Live trip observations';
+    state.demoContext = context; state.example = false; state.predictionSignature = null; state.predictionGeneration++; state.predictionRetryAt = 0;
+    markPredictionsUnavailable('Waiting for simulated observations in the active trip.');
+    resetAlertStates(); $('#modelMode').textContent = 'Live trip observations';
   }
-  state.readings = observations.filter((item) => item.ambulanceId === state.ambulanceId && item.tripId === state.trip?.tripId && item.source?.type === 'ble' && Object.hasOwn(metricNames, item.metric) && Number.isFinite(item.value) && Number.isFinite(Date.parse(item.observedAt)))
+  state.readings = observations.filter((item) => item.ambulanceId === state.ambulanceId && item.tripId === state.trip?.tripId && (item.source?.type === 'ble' || (item.source?.type === 'app-demo' && item.source.simulated === true)) && Object.hasOwn(metricNames, item.metric) && Number.isFinite(item.value) && Number.isFinite(Date.parse(item.observedAt)))
     .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt) || String(b.readingId).localeCompare(String(a.readingId))).slice(0, 100);
   renderLatest(); renderReadings(state.readings); updateDemoPredictions();
 }
@@ -147,7 +150,7 @@ const demoAlertLabels = { heart_rate: 'High', spo2: 'Low', temperature: 'Abnorma
 const predictionKeys = { heart: 'heart_rate', spo2: 'spo2', temperature: 'temperature' };
 function demoSeverity(name, label) {
   if (label === 'Normal') return 'Normal';
-  return label === demoAlertLabels[name] ? 'Critical' : null;
+  return label === demoAlertLabels[name] ? 'Abnormal' : null;
 }
 
 // Demonstration rule only: this combines three binary outputs. It is not a
@@ -165,7 +168,7 @@ function overallDemoClassification(predictions, reading) {
     const severity = prediction?.status === 'available' ? demoSeverity(name, prediction.label) : null;
     const value = reading.metrics?.[metric];
     if (!severity || !Number.isFinite(value)) return { status: 'unavailable', reason: 'Waiting for all three valid vital-sign results.' };
-    if (severity === 'Critical') drivers.push(`${title}: ${prediction.label} (${value}${unit})`);
+    if (severity === 'Abnormal') drivers.push(`${title}: ${prediction.label} (${value}${unit})`);
   }
   return drivers.length ? { status: 'critical', reason: `Triggered by ${drivers.join('; ')}.` } : { status: 'normal', reason: 'All three models returned Normal.' };
 }
@@ -178,7 +181,7 @@ function setOverallUnavailable(reason) {
 function renderOverall(predictions, reading) {
   const result = overallDemoClassification(predictions, reading);
   if (result.status === 'unavailable') { setOverallUnavailable(result.reason); return; }
-  $('#overallStatus').textContent = result.status === 'critical' ? 'Critical · demo' : 'Normal · demo';
+  $('#overallStatus').textContent = result.status === 'critical' ? 'Abnormal · demo' : 'Normal · demo';
   $('#overallStatus').className = result.status;
   $('#overallReason').textContent = result.reason;
   const when = reading.observedAt && !Number.isNaN(Date.parse(reading.observedAt)) ? new Date(reading.observedAt).toLocaleString() : 'unknown';
@@ -209,7 +212,7 @@ function updateAlertPopup(predictions, reading) {
     const next = severity === 'Normal' ? null : prediction.label;
     if (next && state.alertStates[name] !== next) {
       const value = reading.metrics?.[metricName];
-      newAlerts.push(`${title}: Critical (demo; model: ${next})${Number.isFinite(value) ? ` (${value}${unit})` : ''}`);
+      newAlerts.push(`${title}: Abnormal (demo; model: ${next})${Number.isFinite(value) ? ` (${value}${unit})` : ''}`);
     }
     state.alertStates[name] = next;
   }
@@ -228,8 +231,8 @@ function renderPrediction(prefix, prediction, result) {
   }
   const severity = demoSeverity(predictionKeys[prefix], prediction.label);
   if (!severity) { label.textContent = 'Unavailable'; label.className = 'pending'; time.textContent = 'Unknown model label'; evalElement.textContent = 'Evaluation unavailable'; return; }
-  const abnormal = severity === 'Critical';
-  label.textContent = abnormal ? 'Critical · demo' : 'Normal';
+  const abnormal = severity === 'Abnormal';
+  label.textContent = abnormal ? 'Abnormal · demo' : 'Normal';
   label.className = abnormal ? 'alert' : '';
   const when = result.observedAt && !Number.isNaN(Date.parse(result.observedAt)) ? new Date(result.observedAt).toLocaleString() : 'unknown';
   time.textContent = abnormal ? `Model label: ${prediction.label} · Reading: ${when}` : `Reading: ${when}`;
@@ -248,6 +251,8 @@ function demoSnapshot() {
     source: { type: latest.length && latest.every(item => item.source?.simulated === true) ? 'simulation' : 'device' } };
 }
 function markPredictionsUnavailable(message) {
+  state.predictionObservedAt = null;
+  resetAlertStates();
   $('#predictionStatus').textContent = message;
   setOverallUnavailable(message);
   for (const [prefix] of demoMetrics) renderPrediction(prefix, null, {});
@@ -267,68 +272,42 @@ async function updateDemoPredictions() {
   if (state.example) return;
   renderChanges();
   const reading = demoSnapshot();
-  const signature = JSON.stringify([state.ambulanceId, state.trip?.tripId, reading.readingId]);
-  if (signature === state.predictionSignature) return;
-  state.predictionSignature = signature;
-  const generation = ++state.predictionGeneration;
-  markPredictionsUnavailable('Waiting for model results for current observations.');
   if (!state.readings.length || reading.source.type !== 'simulation') {
+    state.predictionGeneration++;
+    state.predictionSignature = null;
     markPredictionsUnavailable('Predictions require simulated observations from an active trip.'); return;
   }
-  try {
-    const result = await request(`/api/ambulances/${encodeURIComponent(state.ambulanceId)}/prediction`);
-    if (generation !== state.predictionGeneration || state.example) return;
-    if (result.status !== 'available') { markPredictionsUnavailable(result.reason ?? 'Prediction unavailable.'); return; }
-    if (result.tripId !== state.trip?.tripId || demoMetrics.some(([, name]) => result.observationIds?.[name] !== state.readings.find(item => item.metric === name)?.readingId)) {
-      markPredictionsUnavailable('Waiting for predictions matching the displayed observations.'); state.predictionSignature = null; return;
-    }
-    for (const [prefix, name] of demoMetrics) renderPrediction(prefix, result.predictions?.[predictionKeys[prefix]], { ...result, observedAt: result.observedAtByMetric?.[name] });
-    renderOverall(result.predictions, reading);
-    updateAlertPopup(result.predictions, reading);
-    $('#predictionStatus').textContent = 'Research demo predictions for the latest simulated observations. Each metric has its own observation time.';
-  } catch {
-    if (generation === state.predictionGeneration && !state.example) markPredictionsUnavailable('Prediction unavailable.');
+  const latest = demoMetrics.map(([, name]) => state.readings.find(item => item.metric === name));
+  if (latest.some(item => !item || !isFresh(item.observedAt))) {
+    state.predictionGeneration++;
+    state.predictionSignature = null;
+    markPredictionsUnavailable('Waiting for fresh simulated observations for all three vitals.');
+    return;
   }
-}
-async function toggleExample() {
-  resetAlertStates();
-  state.predictionGeneration++;
-  if (state.example) {
-    state.example = false; state.predictionSignature = null;
-    $('#exampleButton').textContent = 'Show alert example';
-    $('#modelMode').textContent = 'Live trip observations';
-    renderLatest(); updateDemoPredictions(); return;
-  }
-  state.example = true;
-  $('#exampleButton').disabled = true;
-  $('#modelMode').textContent = 'Synthetic example — live vital display paused; arrival and history remain live';
-  markPredictionsUnavailable('Loading synthetic example.');
+  const signature = JSON.stringify([state.ambulanceId, state.trip?.tripId, reading.readingId]);
+  if (signature === state.predictionSignature || state.predictionInFlight || Date.now() < state.predictionRetryAt) return;
+  state.predictionSignature = signature;
+  state.predictionInFlight = true;
   const generation = state.predictionGeneration;
   try {
-    const { reading, prediction } = await request('/api/demo/alert-example', { method: 'POST' });
-    if (generation !== state.predictionGeneration || !state.example) return;
-    if (prediction.readingId !== reading.readingId) throw new Error('Prediction does not match example reading.');
-    $('#exampleButton').textContent = 'Return to live feed';
-    for (const [prefix, name] of demoMetrics) {
-      const selector = name === 'heartRateBpm' ? '#heartRate' : name === 'spo2Percent' ? '#spo2' : '#temperature';
-      metric(selector, reading.metrics[name]);
-      $(`#${prefix}Status`).textContent = 'Synthetic example';
-      $(`#${prefix}Change`).textContent = 'Previous demo observation unavailable';
-      renderPrediction(prefix, prediction.predictions?.[predictionKeys[prefix]], prediction);
-    }
-    renderOverall(prediction.predictions, reading); updateAlertPopup(prediction.predictions, reading);
-    $('#predictionStatus').textContent = 'Example predictions for synthetic values; not stored in trip history.';
-  } catch (error) {
-    if (generation !== state.predictionGeneration) return;
-    state.example = false; state.predictionSignature = null;
-    $('#exampleButton').textContent = 'Show alert example';
-    $('#modelMode').textContent = 'Live trip observations';
-    renderLatest(); updateDemoPredictions();
-    $('#predictionStatus').textContent = `Alert example unavailable: ${error.message}`;
-  } finally { $('#exampleButton').disabled = false; }
+    const result = await request(`/api/ambulances/${encodeURIComponent(state.ambulanceId)}/prediction`, { signal: AbortSignal.timeout(5000) });
+    if (generation !== state.predictionGeneration || state.example) return;
+    if (result.status !== 'available') { state.predictionRetryAt = Date.now() + 5000; state.predictionSignature = null; markPredictionsUnavailable(result.reason ?? 'Prediction unavailable.'); return; }
+    const matched = demoMetrics.map(([, name]) => state.readings.find(item => item.metric === name && item.readingId === result.observationIds?.[name]));
+    if (result.tripId !== state.trip?.tripId || matched.some(item => !item || item.source?.simulated !== true || !isFresh(item.observedAt))) return;
+    state.predictionObservedAt = matched.map(item => item.observedAt);
+    const predictedReading = { source: { type: 'simulation' }, metrics: Object.fromEntries(matched.map(item => [item.metric, item.value])), observedAt: matched.map(item => item.observedAt).sort().at(-1) };
+    for (const [prefix, name] of demoMetrics) renderPrediction(prefix, result.predictions?.[predictionKeys[prefix]], { ...result, observedAt: result.observedAtByMetric?.[name] });
+    renderOverall(result.predictions, predictedReading);
+    updateAlertPopup(result.predictions, predictedReading);
+    $('#predictionStatus').textContent = 'Research demo results for the readings at the times shown below each model. New readings may have arrived since.';
+  } catch {
+    if (generation === state.predictionGeneration && !state.example) { state.predictionRetryAt = Date.now() + 5000; state.predictionSignature = null; markPredictionsUnavailable('Prediction unavailable. Retrying shortly.'); }
+  } finally {
+    state.predictionInFlight = false;
+    if (generation !== state.predictionGeneration || signature !== JSON.stringify([state.ambulanceId, state.trip?.tripId, demoSnapshot().readingId])) updateDemoPredictions();
+  }
 }
-
-$('#exampleButton').addEventListener('click', toggleExample);
 $('#alertPopupClose').addEventListener('click', dismissAlertPopup);
 $('#refreshButton').addEventListener('click', loadDashboard); $('#ambulanceSelect').addEventListener('change', (event) => { state.ambulanceId = event.target.value; state.trip = null; state.locationRevision++; state.observationRevision++; renderLocation(null); setObservations([]); loadDashboard(); });
 $('#findAmbulance').addEventListener('submit', (event) => { event.preventDefault(); state.ambulanceId = $('#ambulanceIdInput').value.trim(); if (!state.ambulanceId) return; state.trip = null; state.locationRevision++; state.observationRevision++; renderLocation(null); setObservations([]); loadDashboard(); });
@@ -350,4 +329,9 @@ window.addEventListener('hashchange', () => showPage(true));
 window.addEventListener('resize', () => drawChart(state.readings));
 showPage();
 loadDashboard(); state.polling = setInterval(loadDashboard, 30000);
-setInterval(() => { if (state.location) renderLocation(state.location); renderLatest(); }, 1000);
+setInterval(() => {
+  if (state.location) renderLocation(state.location);
+  renderLatest();
+  if (state.predictionObservedAt?.some(time => !isFresh(time))) markPredictionsUnavailable('Model results are stale. Waiting for fresh observations.');
+  if (state.trip?.status === 'active' && !state.predictionInFlight && state.predictionSignature === null) updateDemoPredictions();
+}, 1000);
