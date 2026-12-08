@@ -34,7 +34,7 @@ export function createDashboardServer({ apiOrigin = 'http://localhost:3000', das
   return http.createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     if (request.method !== 'GET') { response.writeHead(405, { Allow: 'GET' }); return response.end(); }
-    const isReadApi = url.pathname === '/health' || url.pathname === '/api/ambulances' || url.pathname === '/api/stream' || /^\/api\/ambulances\/[^/]+\/(location|observations)$/.test(url.pathname);
+    const isReadApi = url.pathname === '/health' || url.pathname === '/api/ambulances' || url.pathname === '/api/stream' || /^\/api\/ambulances\/[^/]+\/(location|observations|prediction)$/.test(url.pathname);
     if (isReadApi) return proxy(request, response);
     const requested = url.pathname === '/' ? '/index.html' : url.pathname;
     if (!publicFiles.has(requested)) { response.writeHead(404); return response.end('Not found'); }

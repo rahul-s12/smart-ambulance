@@ -28,6 +28,7 @@ test('dashboard proxies reads and live stream with its own credential only', asy
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('authorization'), null);
   assert.equal((await response.text()).includes('server-secret'), false);
+  assert.equal((await fetch(`${base}/api/ambulances/AMB/prediction`)).status, 200);
   const stream = await fetch(`${base}/api/stream`);
   assert.equal(stream.status, 200);
   const reader = stream.body.getReader();
@@ -35,12 +36,13 @@ test('dashboard proxies reads and live stream with its own credential only', asy
   await reader.cancel();
   assert.deepEqual(received, [
     { path: '/api/ambulances', authorization: 'Bearer server-secret' },
+    { path: '/api/ambulances/AMB/prediction', authorization: 'Bearer server-secret' },
     { path: '/api/stream', authorization: 'Bearer server-secret' },
   ]);
   assert.equal((await fetch(`${base}/api/ambulances/AMB/trip/start`, { method: 'POST' })).status, 405);
   assert.equal((await fetch(`${base}/api/unknown`)).status, 404);
   assert.equal((await fetch(`${base}/.env`)).status, 404);
-  assert.equal(received.length, 2);
+  assert.equal(received.length, 3);
 });
 
 test('dashboard refuses API origins with credentials or paths', () => {
