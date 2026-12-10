@@ -2,11 +2,13 @@
 
 Smart Ambulance is a prototype for collecting patient-related telemetry in an ambulance and making it available to a hospital before arrival. The system connects ESP32 firmware, a Flutter phone application, cloud processing, and a hospital web dashboard.
 
+The ESP32 firmware on this branch reads a MAX30102 and DS18B20 and supports an SH1106 OLED; see [esp32/README.md](esp32/README.md) for wiring and validation status. The phone's real-sensor source handling still needs updating before these readings are sent through the cloud.
+
 The initial version uses commonly available sensors and generated scenarios to simulate medical telemetry. Simulated values must be clearly identified; they are demonstration data, not clinical measurements or validated medical predictions.
 
 ## System flow
 
-1. The ESP32 reads available sensors or generates configured demonstration values.
+1. The ESP32 reads available MAX30102 and DS18B20 sensors.
 2. Firmware displays local readings on an OLED and sends telemetry over BLE using Bluetooth SIG standard GATT services and characteristics, rather than a project-specific custom service.
 3. The phone application receives readings, adds phone GPS when available, and buffers data for upload.
 4. The application uploads through MQTT as the primary transport, with CoAP planned as a fallback. Both require internet connectivity; offline readings remain queued on the phone.

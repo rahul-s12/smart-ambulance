@@ -135,9 +135,7 @@ int ble_gatt_publish_reading(const ble_vitals_t *reading)
             return result;
         }
     }
-    ESP_LOGI(tag, "Telemetry sent: sequence=%u, HR=%u bpm, SpO2=%u%%, temperature=%d.%02d C",
-             reading->sequence, reading->heart_rate_bpm, reading->spo2_percent,
-             reading->temperature_centi_c / 100,
-             reading->temperature_centi_c % 100);
+    ESP_LOGI(tag, "Telemetry sent: sequence=%u, valid flags=0x%02x",
+             reading->sequence, reading->valid_flags);
     return 0;
 }

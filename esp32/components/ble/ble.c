@@ -24,27 +24,6 @@ static void host_task(void *parameter)
     nimble_port_freertos_deinit();
 }
 
-static void simulated_vitals_task(void *parameter)
-{
-    (void)parameter;
-    uint16_t sequence = 0;
-    uint8_t phase = 0;
-    for (;;) {
-        const ble_vitals_t vitals = {
-            .timestamp_ms = (uint32_t)(esp_timer_get_time() / 1000),
-            .sequence = sequence++,
-            .temperature_centi_c = (int16_t)(3670 + (phase % 7) * 2),
-            .heart_rate_bpm = (uint8_t)(72 + (phase % 9)),
-            .spo2_percent = (uint8_t)(97 + (phase % 3)),
-            .valid_flags = BLE_VITAL_VALID_HEART_RATE | BLE_VITAL_VALID_SPO2 |
-                           BLE_VITAL_VALID_TEMPERATURE,
-        };
-        (void)ble_publish_vitals(&vitals);
-        phase++;
-        vTaskDelay(pdMS_TO_TICKS(1000));
-    }
-}
-
 void ble_init(void)
 {
     esp_err_t result = nvs_flash_init();
@@ -75,11 +54,6 @@ void ble_init(void)
         return;
     }
     smart_ble_gap_init();
-    if (xTaskCreate(simulated_vitals_task, "ble_vitals", 3072, NULL,
-                    tskIDLE_PRIORITY + 1, NULL) != pdPASS) {
-        ESP_LOGE(tag, "Could not create simulated-vitals task");
-        return;
-    }
     nimble_port_freertos_init(host_task);
 }
 
