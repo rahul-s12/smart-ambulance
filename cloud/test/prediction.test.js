@@ -67,8 +67,34 @@ test('prediction refuses real observations without falling back to older simulat
   ] }, modelServiceUrl: 'http://127.0.0.1:1' });
   const real = await (await fetch(`${await listen(other.server, t)}/api/ambulances/A1/prediction`)).json();
   assert.equal(real.status, 'unavailable');
-  assert.match(real.reason, /simulated/);
+  assert.match(real.reason, /disabled/);
   assert.equal(real.observationIds.heartRateBpm, 'real');
+});
+
+test('real sensor prediction requires opt-in and preserves source provenance', async t => {
+  const real = { ...observation, source: { type: 'ble', simulated: false } };
+  const modelServiceUrl = await model(t, reading => {
+    assert.equal(reading.source.type, 'device');
+    assert.deepEqual(reading.source.byMetric.heartRateBpm, real.source);
+  });
+  const testStore = { ...store, deviceHistory: async () => [real] };
+  const { server } = createApi({ store: testStore, modelServiceUrl, experimentalRealSensorMl: true });
+  const data = await (await fetch(`${await listen(server, t)}/api/ambulances/A1/prediction`)).json();
+  assert.equal(data.status, 'available');
+  assert.equal(data.inputType, 'real-sensor');
+  assert.deepEqual(data.sourcesByMetric.heartRateBpm, real.source);
+  assert.match(data.purpose, /not a clinical assessment/);
+});
+
+test('prediction waits when real and demo sources are mixed', async t => {
+  const items = [
+    { ...observation, source: { type: 'ble', simulated: false } },
+    { ...observation, metric: 'spo2Percent', source: { type: 'app-demo', simulated: true } },
+  ];
+  const { server } = createApi({ store: { ...store, deviceHistory: async () => items }, modelServiceUrl: 'http://127.0.0.1:1', experimentalRealSensorMl: true });
+  const data = await (await fetch(`${await listen(server, t)}/api/ambulances/A1/prediction`)).json();
+  assert.equal(data.status, 'unavailable');
+  assert.match(data.reason, /consistent source/);
 });
 
 test('prediction handles ended trips and durable storage failures', async t => {

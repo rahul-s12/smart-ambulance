@@ -1,4 +1,4 @@
-"""Simulation-only model service. Train with train.py before starting."""
+"""Research-only model service. Real sensor inputs require explicit opt-in."""
 import json
 import os
 from numbers import Integral
@@ -14,8 +14,9 @@ TARGETS = {'heartRateBpm': 'heart_rate', 'spo2Percent': 'spo2', 'temperatureC': 
 
 
 def predict_reading(reading, models, evaluations=None):
-    if reading.get('source', {}).get('type') != 'simulation':
-        raise ValueError('Only simulated readings are supported.')
+    source = reading.get('source', {}).get('type')
+    if source != 'simulation' and not (source == 'device' and os.environ.get('EXPERIMENTAL_REAL_SENSOR_ML') == 'true'):
+        raise ValueError('Unsupported source or experimental real-sensor mode disabled.')
     result = {}
     for metric, name in TARGETS.items():
         value = reading.get('metrics', {}).get(metric)
@@ -45,7 +46,7 @@ def predict_reading(reading, models, evaluations=None):
                 'precision': positive_report.get('precision'), 'recall': positive_report.get('recall'),
                 'f1': positive_report.get('f1-score'),
             }
-    return {'readingId': reading.get('readingId'), 'observedAt': reading.get('observedAt'), 'processedAt': datetime.now(timezone.utc).isoformat(), 'source': 'simulation', 'purpose': 'research demonstration only', 'predictions': result}
+    return {'readingId': reading.get('readingId'), 'observedAt': reading.get('observedAt'), 'processedAt': datetime.now(timezone.utc).isoformat(), 'source': source, 'purpose': 'experimental research demonstration only; not a clinical assessment', 'predictions': result}
 
 
 def main():
@@ -88,7 +89,7 @@ def main():
                 result = predict_reading(json.loads(self.rfile.read(length)), models, evaluations)
                 body = json.dumps(result, allow_nan=False).encode()
             except (ValueError, TypeError, AttributeError, json.JSONDecodeError):
-                self.send_error(400, 'Invalid simulated reading')
+                self.send_error(400, 'Invalid reading or disabled source')
                 return
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')

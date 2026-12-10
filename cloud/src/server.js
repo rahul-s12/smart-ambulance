@@ -17,7 +17,7 @@ const readJson = async (request) => {
   return JSON.parse(body || '{}');
 };
 
-export function createApi({ store, routeService, routeTimeoutMs, telemetryToken, mqttStatus, gatewayApiToken, dashboardApiToken, modelServiceUrl = null }) {
+export function createApi({ store, routeService, routeTimeoutMs, telemetryToken, mqttStatus, gatewayApiToken, dashboardApiToken, modelServiceUrl = null, experimentalRealSensorMl = false }) {
   const accessEnabled = Boolean(gatewayApiToken || dashboardApiToken);
   if (accessEnabled && (!gatewayApiToken || !dashboardApiToken || gatewayApiToken === dashboardApiToken)) {
     throw new Error('Set distinct GATEWAY_API_TOKEN and DASHBOARD_API_TOKEN values, or leave both unset for local development.');
@@ -76,7 +76,7 @@ export function createApi({ store, routeService, routeTimeoutMs, telemetryToken,
         const trip = await store.tripState(ambulanceId);
         if (trip?.status !== 'active') return json(response, 200, { status: 'unavailable', reason: 'No active trip.' });
         const observations = await store.deviceHistory(ambulanceId, trip.tripId, 100);
-        const metrics = {}, observationIds = {}, observedAtByMetric = {};
+        const metrics = {}, observationIds = {}, observedAtByMetric = {}, sourcesByMetric = {};
         const selected = [];
         const supported = ['heartRateBpm', 'spo2Percent', 'temperatureC'];
         for (const item of [...observations].sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt) || String(b.readingId).localeCompare(String(a.readingId)))) {
@@ -84,18 +84,23 @@ export function createApi({ store, routeService, routeTimeoutMs, telemetryToken,
           metrics[item.metric] = item.value;
           observationIds[item.metric] = item.readingId;
           observedAtByMetric[item.metric] = item.observedAt;
+          sourcesByMetric[item.metric] = item.source;
           selected.push(item);
         }
-        const metadata = { tripId: trip.tripId, observationIds, observedAtByMetric };
+        const metadata = { tripId: trip.tripId, observationIds, observedAtByMetric, sourcesByMetric };
         if (!selected.length) return json(response, 200, { status: 'unavailable', ...metadata, reason: 'No observations for the active trip.' });
-        if (selected.some(item => !['ble', 'app-demo'].includes(item.source?.type) || item.source?.simulated !== true)) return json(response, 200, { status: 'unavailable', ...metadata, reason: 'Only simulated observations are supported.' });
+        if (selected.some(item => !['ble', 'app-demo'].includes(item.source?.type) || typeof item.source?.simulated !== 'boolean' || (item.source.type === 'app-demo' && !item.source.simulated))) return json(response, 200, { status: 'unavailable', ...metadata, reason: 'Unsupported observation source.' });
+        const containsReal = selected.some(item => item.source.simulated === false);
+        const containsSimulated = selected.some(item => item.source.simulated === true);
+        if (containsReal && containsSimulated) return json(response, 200, { status: 'unavailable', ...metadata, reason: 'Waiting for observations from a consistent source.' });
+        if (containsReal && !experimentalRealSensorMl) return json(response, 200, { status: 'unavailable', ...metadata, reason: 'Experimental real-sensor predictions are disabled.' });
         if (!modelServiceUrl) return json(response, 200, { status: 'unavailable', ...metadata, reason: 'Model service is not configured.' });
-        const reading = { schemaVersion: 1, readingId: createHash('sha256').update(JSON.stringify([trip.tripId, observationIds])).digest('hex'), ambulanceId, observedAt: selected[0].observedAt, metrics, source: { type: 'simulation', label: 'Simulated BLE observations' } };
+        const reading = { schemaVersion: 1, readingId: createHash('sha256').update(JSON.stringify([trip.tripId, observationIds])).digest('hex'), ambulanceId, observedAt: selected[0].observedAt, metrics, source: { type: containsReal ? 'device' : 'simulation', label: containsReal ? 'Real sensor observations' : 'Simulated observations', byMetric: sourcesByMetric } };
         try {
           const result = await predict(reading);
           const currentTrip = await store.tripState(ambulanceId);
           if (currentTrip?.status !== 'active' || currentTrip.tripId !== trip.tripId) return json(response, 200, { status: 'unavailable', reason: 'Trip changed while predicting.' });
-          return json(response, 200, { ...result, status: 'available', ...metadata });
+          return json(response, 200, { ...result, status: 'available', ...metadata, inputType: containsReal ? 'real-sensor' : 'simulated', purpose: 'Experimental research demonstration only; not a clinical assessment.' });
         } catch (error) {
           if (error instanceof StorageUnavailableError) throw error;
           console.warn(`Simulation model service unavailable: ${error.message}`);

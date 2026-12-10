@@ -61,9 +61,9 @@ The backend defaults to IPv4 (`MONGODB_IP_FAMILY=4`) because recent Node release
 
 The former `/api/telemetry`, `/latest`, and `/readings` simulator endpoints have been retired. Old `telemetry_readings` data is left in MongoDB but is not exposed as device observations.
 
-## Simulation model integration
+## Experimental model integration
 
-This prototype connects the latest per-metric BLE observations from the active trip to an optional Python model service. It accepts **simulated BLE observations only** (`source.type: "ble"`, `source.simulated: true`). It adapts those values to the existing simulation-only Python input schema without changing the stored observation provenance. Real observations are refused. The existing dataset's alerts appear to be derived from the input measurements; these outputs are demonstrations of label reproduction, not validated clinical predictions. Do not use them for diagnosis, treatment, or emergency decisions.
+This prototype connects the latest per-metric observations from the active trip to an optional Python model service. Real BLE sensor inputs are refused by default. The app-generated abnormal scenario remains separately identified as simulated. Setting `EXPERIMENTAL_REAL_SENSOR_ML=true` for both the cloud backend and Python model service permits experimental predictions on real BLE observations. The source and observation time for each metric remain attached to the result. If real and simulated inputs are mixed during a transition, prediction waits for consistent sources. The existing dataset's alerts appear to be derived from the input measurements; these outputs are demonstrations of label reproduction, not validated clinical predictions. Do not use them for diagnosis, treatment, or emergency decisions.
 
 For the dashboard demonstration, the existing binary alert labels High, Low, and Abnormal are displayed as **Abnormal · demo**, while Normal remains Normal. The original model label remains visible beside the reading time and in the API. This is only a display mapping, not a model trained to assess critical severity. It must not be used to infer clinical urgency. The source dataset does not contain moderate or critical labels.
 
@@ -165,4 +165,4 @@ Document required configuration names when implemented. Keep actual credentials,
 
 ## Current state
 
-MongoDB stores device observations. The phone publishes over MQTT, with an opt-in insecure CoAP fallback for isolated demonstrations. Research-only ML classifies active-trip simulated observations; the dashboard displays matching results and demo alerts. See [AI and live vitals setup](../docs/live-ai-setup.md) for model setup and verification.
+MongoDB stores device observations. The phone publishes over MQTT, with an opt-in insecure CoAP fallback for isolated demonstrations. Research-only ML classifies app-demo observations and can optionally classify real sensor observations in experimental mode; the dashboard must support and clearly label experimental results. See [AI and live vitals setup](../docs/live-ai-setup.md) for model setup and verification.

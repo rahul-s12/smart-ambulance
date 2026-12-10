@@ -45,7 +45,7 @@ await store.connect();
 const routeService = createOsrmRouteService({ baseUrl: config.osrmBaseUrl });
 let mqttIngestion;
 let coapIngestion;
-const { server, ingestObservation } = createApi({ store, routeService, modelServiceUrl: process.env.MODEL_SERVICE_URL || null, telemetryToken: config.telemetryToken, gatewayApiToken: config.gatewayApiToken, dashboardApiToken: config.dashboardApiToken, mqttStatus: () => ({ configured: Boolean(mqttIngestion), connected: mqttIngestion?.state.connected ?? false, subscribed: mqttIngestion?.state.subscribed ?? false }) });
+const { server, ingestObservation } = createApi({ store, routeService, modelServiceUrl: process.env.MODEL_SERVICE_URL || null, experimentalRealSensorMl: process.env.EXPERIMENTAL_REAL_SENSOR_ML === 'true', telemetryToken: config.telemetryToken, gatewayApiToken: config.gatewayApiToken, dashboardApiToken: config.dashboardApiToken, mqttStatus: () => ({ configured: Boolean(mqttIngestion), connected: mqttIngestion?.state.connected ?? false, subscribed: mqttIngestion?.state.subscribed ?? false }) });
 if (config.mqttUrl) {
   mqttIngestion = createMqttIngestion({ url: config.mqttUrl, username: config.mqttUsername, password: config.mqttPassword, allowInsecure: config.mqttAllowInsecure, ingest: ingestObservation });
 }
