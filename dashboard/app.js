@@ -1,5 +1,5 @@
 const $ = (selector) => document.querySelector(selector);
-const state = { ambulanceId: null, readings: [], location: null, trip: null, stream: null, polling: null, generation: 0, locationRevision: 0, observationRevision: 0, predictionSignature: null, predictionGeneration: 0, predictionInFlight: false, predictionRetryAt: 0, predictionObservedAt: null, example: false, alertStates: {}, alertTimer: null, demoContext: null };
+const state = { ambulanceId: null, readings: [], location: null, trip: null, stream: null, polling: null, generation: 0, locationRevision: 0, observationRevision: 0, predictionSignature: null, predictionGeneration: 0, predictionInFlight: false, predictionRetryAt: 0, predictionObservedAt: null, predictionInputType: null, activeInputType: null, example: false, alertStates: {}, alertTimer: null, demoContext: null };
 const predictionMaxAgeMs = 120000;
 const isFresh = (observedAt) => Number.isFinite(Date.parse(observedAt)) && Date.now() - Date.parse(observedAt) < predictionMaxAgeMs;
 const metric = (name, value, suffix = '') => { $(name).textContent = value == null ? '—' : `${value}${suffix}`; };
@@ -102,8 +102,8 @@ function renderLocation(location) {
 function setObservations(observations) {
   const context = JSON.stringify([state.ambulanceId, state.trip?.tripId, state.trip?.status]);
   if (context !== state.demoContext) {
-    state.demoContext = context; state.example = false; state.predictionSignature = null; state.predictionGeneration++; state.predictionRetryAt = 0;
-    markPredictionsUnavailable('Waiting for simulated observations in the active trip.');
+    state.demoContext = context; state.example = false; state.predictionSignature = null; state.predictionGeneration++; state.predictionRetryAt = 0; state.activeInputType = null;
+    markPredictionsUnavailable('Waiting for observations in the active trip.');
     resetAlertStates(); $('#modelMode').textContent = 'Live trip observations';
   }
   state.readings = observations.filter((item) => item.ambulanceId === state.ambulanceId && item.tripId === state.trip?.tripId && (item.source?.type === 'ble' || (item.source?.type === 'app-demo' && item.source.simulated === true)) && Object.hasOwn(metricNames, item.metric) && Number.isFinite(item.value) && Number.isFinite(Date.parse(item.observedAt)))
@@ -144,8 +144,7 @@ function connectStream() {
   state.stream.addEventListener('location', (event) => { const location = JSON.parse(event.data); if (location.ambulanceId !== state.ambulanceId || state.trip?.status !== 'active' || location.tripId !== state.trip.tripId) return; state.locationRevision++; renderLocation(location); });
   state.stream.onerror = () => { setConnection('offline', 'Live feed interrupted — retrying'); if (!state.example) { state.predictionGeneration++; state.predictionSignature = null; markPredictionsUnavailable('Live feed interrupted.'); } };
 }
-// The models have binary labels only. This is a display mapping for simulated
-// demonstration data, not a medically validated severity classification.
+// The models have binary labels only. These outputs are not a clinical assessment.
 const demoAlertLabels = { heart_rate: 'High', spo2: 'Low', temperature: 'Abnormal' };
 const predictionKeys = { heart: 'heart_rate', spo2: 'spo2', temperature: 'temperature' };
 function demoSeverity(name, label) {
@@ -156,7 +155,7 @@ function demoSeverity(name, label) {
 // Demonstration rule only: this combines three binary outputs. It is not a
 // trained or validated model of an individual patient's clinical severity.
 function overallDemoClassification(predictions, reading) {
-  if (reading?.source?.type !== 'simulation') return { status: 'unavailable', reason: 'Demo readings only.' };
+  if (!['simulation', 'device'].includes(reading?.source?.type)) return { status: 'unavailable', reason: 'Unsupported reading source.' };
   const signals = [
     ['heart_rate', 'Heart rate', 'heartRateBpm', ' BPM'],
     ['spo2', 'SpO₂', 'spo2Percent', '%'],
@@ -181,7 +180,8 @@ function setOverallUnavailable(reason) {
 function renderOverall(predictions, reading) {
   const result = overallDemoClassification(predictions, reading);
   if (result.status === 'unavailable') { setOverallUnavailable(result.reason); return; }
-  $('#overallStatus').textContent = result.status === 'critical' ? 'Abnormal · demo' : 'Normal · demo';
+  const mode = reading.source.type === 'device' ? 'experimental' : 'demo';
+  $('#overallStatus').textContent = result.status === 'critical' ? `Abnormal · ${mode}` : `Normal · ${mode}`;
   $('#overallStatus').className = result.status;
   $('#overallReason').textContent = result.reason;
   const when = reading.observedAt && !Number.isNaN(Date.parse(reading.observedAt)) ? new Date(reading.observedAt).toLocaleString() : 'unknown';
@@ -212,12 +212,13 @@ function updateAlertPopup(predictions, reading) {
     const next = severity === 'Normal' ? null : prediction.label;
     if (next && state.alertStates[name] !== next) {
       const value = reading.metrics?.[metricName];
-      newAlerts.push(`${title}: Abnormal (demo; model: ${next})${Number.isFinite(value) ? ` (${value}${unit})` : ''}`);
+      newAlerts.push(`${title}: ${next}${Number.isFinite(value) ? ` (${value}${unit})` : ''}`);
     }
     state.alertStates[name] = next;
   }
   if (!newAlerts.length) return;
   $('#alertPopupMessage').textContent = newAlerts.join(' · ');
+  $('#alertPopupTitle').textContent = reading.source.type === 'device' ? 'Experimental model result' : 'Simulated model alert';
   $('#alertPopupTime').textContent = `Reading: ${reading.observedAt && !Number.isNaN(Date.parse(reading.observedAt)) ? new Date(reading.observedAt).toLocaleString() : 'time unavailable'}`;
   $('#alertPopup').hidden = false;
   clearTimeout(state.alertTimer);
@@ -232,7 +233,7 @@ function renderPrediction(prefix, prediction, result) {
   const severity = demoSeverity(predictionKeys[prefix], prediction.label);
   if (!severity) { label.textContent = 'Unavailable'; label.className = 'pending'; time.textContent = 'Unknown model label'; evalElement.textContent = 'Evaluation unavailable'; return; }
   const abnormal = severity === 'Abnormal';
-  label.textContent = abnormal ? 'Abnormal · demo' : 'Normal';
+  label.textContent = result.inputType === 'real-sensor' ? `${prediction.label} · experimental` : abnormal ? 'Abnormal · demo' : 'Normal';
   label.className = abnormal ? 'alert' : '';
   const when = result.observedAt && !Number.isNaN(Date.parse(result.observedAt)) ? new Date(result.observedAt).toLocaleString() : 'unknown';
   time.textContent = abnormal ? `Model label: ${prediction.label} · Reading: ${when}` : `Reading: ${when}`;
@@ -248,10 +249,11 @@ function demoSnapshot() {
   return { readingId: JSON.stringify(latest.map(item => item.readingId)), ambulanceId: state.ambulanceId,
     observedAt: latest.map(item => item.observedAt).sort().at(-1),
     metrics: Object.fromEntries(latest.map(item => [item.metric, item.value])),
-    source: { type: latest.length && latest.every(item => item.source?.simulated === true) ? 'simulation' : 'device' } };
+    source: { type: latest.length && latest.every(item => item.source?.simulated === true) ? 'simulation' : latest.length && latest.every(item => item.source?.type === 'ble' && item.source?.simulated === false) ? 'device' : 'mixed' } };
 }
 function markPredictionsUnavailable(message) {
   state.predictionObservedAt = null;
+  state.predictionInputType = null;
   resetAlertStates();
   $('#predictionStatus').textContent = message;
   setOverallUnavailable(message);
@@ -272,16 +274,29 @@ async function updateDemoPredictions() {
   if (state.example) return;
   renderChanges();
   const reading = demoSnapshot();
-  if (!state.readings.length || reading.source.type !== 'simulation') {
+  if (state.activeInputType !== reading.source.type) {
+    state.activeInputType = reading.source.type;
     state.predictionGeneration++;
     state.predictionSignature = null;
-    markPredictionsUnavailable('Predictions require simulated observations from an active trip.'); return;
+    state.predictionRetryAt = 0;
+    markPredictionsUnavailable('Waiting for model results for the current source.');
+  }
+  if (!state.readings.length || reading.source.type === 'mixed') {
+    state.predictionGeneration++;
+    state.predictionSignature = null;
+    markPredictionsUnavailable('Waiting for observations from a consistent source.'); return;
+  }
+  const inputType = reading.source.type === 'device' ? 'real-sensor' : 'simulated';
+  if (state.predictionInputType && state.predictionInputType !== inputType) {
+    state.predictionGeneration++;
+    state.predictionSignature = null;
+    markPredictionsUnavailable('Waiting for model results for the current source.');
   }
   const latest = demoMetrics.map(([, name]) => state.readings.find(item => item.metric === name));
   if (latest.some(item => !item || !isFresh(item.observedAt))) {
     state.predictionGeneration++;
     state.predictionSignature = null;
-    markPredictionsUnavailable('Waiting for fresh simulated observations for all three vitals.');
+    markPredictionsUnavailable('Waiting for fresh observations for all three vitals.');
     return;
   }
   const signature = JSON.stringify([state.ambulanceId, state.trip?.tripId, reading.readingId]);
@@ -294,13 +309,20 @@ async function updateDemoPredictions() {
     if (generation !== state.predictionGeneration || state.example) return;
     if (result.status !== 'available') { state.predictionRetryAt = Date.now() + 5000; state.predictionSignature = null; markPredictionsUnavailable(result.reason ?? 'Prediction unavailable.'); return; }
     const matched = demoMetrics.map(([, name]) => state.readings.find(item => item.metric === name && item.readingId === result.observationIds?.[name]));
-    if (result.tripId !== state.trip?.tripId || matched.some(item => !item || item.source?.simulated !== true || !isFresh(item.observedAt))) return;
+    const responseType = result.inputType ?? 'simulated';
+    if (result.tripId !== state.trip?.tripId || responseType !== inputType || matched.some((item, i) => {
+      if (!item || !isFresh(item.observedAt)) return true;
+      if (inputType === 'simulated') return item.source?.simulated !== true;
+      const source = result.sourcesByMetric?.[demoMetrics[i][1]];
+      return item.source?.type !== 'ble' || item.source?.simulated !== false || source?.type !== 'ble' || source?.simulated !== false;
+    })) return;
     state.predictionObservedAt = matched.map(item => item.observedAt);
-    const predictedReading = { source: { type: 'simulation' }, metrics: Object.fromEntries(matched.map(item => [item.metric, item.value])), observedAt: matched.map(item => item.observedAt).sort().at(-1) };
-    for (const [prefix, name] of demoMetrics) renderPrediction(prefix, result.predictions?.[predictionKeys[prefix]], { ...result, observedAt: result.observedAtByMetric?.[name] });
+    state.predictionInputType = inputType;
+    const predictedReading = { source: { type: reading.source.type }, metrics: Object.fromEntries(matched.map(item => [item.metric, item.value])), observedAt: matched.map(item => item.observedAt).sort().at(-1) };
+    for (const [prefix, name] of demoMetrics) renderPrediction(prefix, result.predictions?.[predictionKeys[prefix]], { ...result, inputType, observedAt: result.observedAtByMetric?.[name] });
     renderOverall(result.predictions, predictedReading);
     updateAlertPopup(result.predictions, predictedReading);
-    $('#predictionStatus').textContent = 'Research demo results for the readings at the times shown below each model. New readings may have arrived since.';
+    $('#predictionStatus').textContent = inputType === 'real-sensor' ? 'Experimental output for real sensor readings. Not a clinical assessment.' : 'App-demo output for simulated readings. Not a clinical assessment.';
   } catch {
     if (generation === state.predictionGeneration && !state.example) { state.predictionRetryAt = Date.now() + 5000; state.predictionSignature = null; markPredictionsUnavailable('Prediction unavailable. Retrying shortly.'); }
   } finally {
