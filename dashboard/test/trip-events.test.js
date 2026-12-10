@@ -81,3 +81,56 @@ test('dashboard clears ended trips and ignores late locations', async () => {
   stream.emit('location', location);
   assert.equal(element('#locationTitle').textContent, 'Location unavailable');
 });
+
+test('real sensor results are experimental and delayed results cannot cross a demo transition', async () => {
+  const elements = new Map();
+  const element = (selector) => {
+    if (!elements.has(selector)) elements.set(selector, {
+      textContent: '', value: '', className: '', clientWidth: 500, clientHeight: 200,
+      setAttribute() {}, removeAttribute() {}, focus() {}, replaceChildren() {}, append() {},
+      add(option) { this.value ||= option.value; }, addEventListener() {},
+      content: { cloneNode() { return { querySelector: element }; } },
+      getContext: () => ({ scale() {}, clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, fillText() {} }),
+    });
+    return elements.get(selector);
+  };
+  let stream;
+  class FakeEventSource {
+    constructor() { this.listeners = {}; stream = this; }
+    addEventListener(name, fn) { this.listeners[name] = fn; }
+    close() {}
+    emit(name, data) { this.listeners[name]({ data: JSON.stringify(data) }); }
+  }
+  const trip = { ambulanceId: 'A', tripId: 'one', status: 'active' };
+  const responses = { '/health': { storage: 'mongodb' }, '/api/ambulances': { ambulances: [{ ambulanceId: 'A' }] }, '/api/ambulances/A/observations?limit=100': { trip, observations: [] }, '/api/ambulances/A/location': { trip, location: null } };
+  const requests = [];
+  const fetch = async (path) => {
+    if (path.endsWith('/prediction')) return new Promise((resolve) => requests.push(resolve));
+    return { ok: true, json: async () => responses[path] };
+  };
+  const context = { document: { querySelector: element }, window: { location: { hash: '#command' }, addEventListener() {} }, devicePixelRatio: 1, Option: class { constructor(label, value) { this.value = value; } }, EventSource: FakeEventSource, fetch, setInterval() {}, setTimeout() {}, clearTimeout() {}, AbortSignal, Intl, Date, Number, Math, console };
+  vm.runInNewContext(await readFile(new URL('../app.js', import.meta.url), 'utf8'), context);
+  await new Promise(resolve => setImmediate(resolve));
+  const metrics = ['heartRateBpm', 'spo2Percent', 'temperatureC'];
+  const observedAt = new Date().toISOString();
+  const send = (prefix, source, time) => metrics.forEach((metric, index) => stream.emit('device-observation', { ambulanceId: 'A', tripId: 'one', readingId: `${prefix}${index}`, metric, value: [78, 98, 36.7][index], observedAt: time, source }));
+  const source = { type: 'ble', simulated: false };
+  send('r', source, observedAt);
+  assert.equal(requests.length, 1);
+  const predictions = { heart_rate: { status: 'available', label: 'Normal' }, spo2: { status: 'available', label: 'Normal' }, temperature: { status: 'available', label: 'Normal' } };
+  const ids = Object.fromEntries(metrics.map((metric, i) => [metric, `r${i}`]));
+  const times = Object.fromEntries(metrics.map(metric => [metric, observedAt]));
+  const sources = Object.fromEntries(metrics.map(metric => [metric, source]));
+  requests.shift()({ ok: true, json: async () => ({ status: 'available', inputType: 'real-sensor', tripId: 'one', observationIds: ids, observedAtByMetric: times, sourcesByMetric: sources, predictions }) });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(element('#heartPrediction').textContent, 'Normal · experimental');
+  assert.match(element('#predictionStatus').textContent, /real sensor/);
+  const later = new Date(Date.now() + 1000).toISOString();
+  send('d', { type: 'app-demo', simulated: true }, later);
+  assert.equal(element('#heartPrediction').textContent, 'Unavailable');
+  assert.equal(requests.length, 1);
+  stream.emit('trip', { ...trip, status: 'ended' });
+  requests.shift()({ ok: true, json: async () => ({ status: 'available', inputType: 'simulated', tripId: 'one', observationIds: Object.fromEntries(metrics.map((metric, i) => [metric, `d${i}`])), observedAtByMetric: times, predictions }) });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(element('#heartPrediction').textContent, 'Unavailable');
+});
