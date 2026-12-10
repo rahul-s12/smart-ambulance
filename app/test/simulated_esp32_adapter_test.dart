@@ -14,7 +14,7 @@ List<int> frame(int code, int mantissa, int exponent) {
 }
 
 void main() {
-  const adapter = SimulatedEsp32Adapter();
+  const adapter = Esp32ObservationAdapter(simulated: true);
   final receivedAt = DateTime.utc(2026, 11, 18, 12);
   test(
     'decodes the demo firmware metrics and marks their source simulated',
@@ -41,5 +41,13 @@ void main() {
     expect(adapter.decode(frame(0, 1, 0), receivedAt: receivedAt), isNull);
     final invalid = frame(0x0002481A, 1, 0)..[0] = 256;
     expect(adapter.decode(invalid, receivedAt: receivedAt), isNull);
+  });
+  test('real firmware mode marks readings as non-simulated', () {
+    const real = Esp32ObservationAdapter(simulated: false);
+    expect(real.decode(frame(0x0002481A, 78, 0), receivedAt: receivedAt)!.simulated, isFalse);
+  });
+  test('unconfigured firmware mode does not decode or label readings', () {
+    const unknown = Esp32ObservationAdapter(simulated: null);
+    expect(unknown.decode(frame(0x0002481A, 78, 0), receivedAt: receivedAt), isNull);
   });
 }

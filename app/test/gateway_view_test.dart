@@ -146,4 +146,17 @@ void main() {
       expect(find.text(label), findsOneWidget);
     }
   });
+
+  testWidgets('active demo clearly says sensor uploads are paused', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: GatewayView(
+      status: 'Connected', connected: true, scanning: false, connecting: false,
+      disconnecting: false, scanCompleted: false, devices: const [],
+      onScan: () {}, onDisconnect: () {},
+      activeTrip: ActiveTrip(configuration: TripConfiguration(ambulanceId: 'AMB', destination: demoHospitalDestinations.first), startedAt: DateTime.now()),
+      tripStatus: '', onStartTrip: (_) async {}, onEndTrip: () async {},
+      locationStatus: '', locationTracking: true, locationUploadStatus: '',
+      demoActive: true, onDemoPress: () {}, onDemoRelease: () {},
+    )));
+    expect(find.text('Demo active: sensor uploads are paused until the demo ends.'), findsOneWidget);
+  });
 }

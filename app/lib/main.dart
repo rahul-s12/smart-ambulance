@@ -21,6 +21,7 @@ import 'telemetry/fallback_observation_sender.dart';
 final _healthService = Guid('1840');
 final _liveObservations = Guid('2B8B');
 final _controlPoint = Guid('2BF4');
+const _sensorMode = String.fromEnvironment('ESP32_SENSOR_MODE');
 
 ObservationSender _createObservationSender() {
   if (const String.fromEnvironment(
@@ -105,7 +106,9 @@ class GatewayPage extends StatefulWidget {
 
 class _GatewayPageState extends State<GatewayPage> with WidgetsBindingObserver {
   final _devices = <ScanResult>[];
-  final _sensorAdapter = const SimulatedEsp32Adapter();
+  final _sensorAdapter = const Esp32ObservationAdapter(
+    simulated: _sensorMode == 'real' ? false : _sensorMode == 'simulated' ? true : null,
+  );
   final _locationTracker = LocationTracker();
   final _tripController = TripController();
   final _telemetryQueue = TelemetryQueue(
@@ -624,9 +627,16 @@ class _GatewayPageState extends State<GatewayPage> with WidgetsBindingObserver {
         !_healthReady) {
       return;
     }
+    if (_sensorAdapter.simulated == null) {
+      setState(() => _status = 'Could not upload sensor readings. Set ESP32_SENSOR_MODE to real or simulated.');
+      return;
+    }
     final reading = _sensorAdapter.decode(frame, receivedAt: DateTime.now());
     if (reading == null) return;
-    if (_demoTimer != null && reading.simulated) return;
+    if (_demoTimer != null) {
+      setState(() => _lastObservationAt = DateTime.now());
+      return;
+    }
     final trip = _tripController.activeTrip;
     final tripId = _locationUpload.activeTripId;
     final deviceId = _device?.remoteId.str;
@@ -696,10 +706,13 @@ class _GatewayPageState extends State<GatewayPage> with WidgetsBindingObserver {
     onThemeChanged: widget.onThemeChanged,
     tripBusy: _tripOperationPending || _locationUpload.endPending,
     telemetryReceiving: _receivingTelemetry,
-    onDemoPress: const bool.fromEnvironment('ENABLE_APP_DEMO') ? _startDemo : null,
+    onDemoPress: const bool.fromEnvironment('ENABLE_APP_DEMO') && _sensorAdapter.simulated != null ? _startDemo : null,
     onDemoRelease: _releaseDemo,
     onDemoCancel: _stopDemo,
     demoActive: _demoTimer != null,
+    sensorSourceWarning: _sensorAdapter.simulated == null
+        ? 'Sensor uploads are disabled. Configure ESP32_SENSOR_MODE as real or simulated.'
+        : null,
     onRetryLocation: () {
       final trip = _tripController.activeTrip;
       if (trip != null) _locationTracker.start(notBefore: trip.startedAt);
