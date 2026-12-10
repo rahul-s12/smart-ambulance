@@ -54,11 +54,13 @@ class GatewayView extends StatelessWidget {
     this.onDemoRelease,
     this.onDemoCancel,
     this.demoActive = false,
+    this.sensorSourceWarning,
   });
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode>? onThemeChanged;
   final bool tripBusy, telemetryReceiving;
   final bool demoActive;
+  final String? sensorSourceWarning;
   final VoidCallback? onDemoPress, onDemoRelease, onDemoCancel;
   final VoidCallback? onRetryLocation;
   final String status;
@@ -307,6 +309,10 @@ class GatewayView extends StatelessWidget {
       children: [
         _destinationCard(context),
         const SizedBox(height: 20),
+        if (sensorSourceWarning != null) ...[
+          Text(sensorSourceWarning!, style: TextStyle(color: colors.error)),
+          const SizedBox(height: 12),
+        ],
         if (status.contains('failed') || status.startsWith('Could not')) ...[
           Text(status),
           const SizedBox(height: 12),
@@ -370,7 +376,12 @@ class GatewayView extends StatelessWidget {
               label: Text(demoActive ? 'Demo readings active' : 'Tap or hold for abnormal demo'),
             ),
           ),
-          Text('Simulated app-generated readings only.', style: Theme.of(context).textTheme.bodySmall),
+          Text(
+            demoActive
+                ? 'Demo active: sensor uploads are paused until the demo ends.'
+                : 'Simulated demo readings temporarily pause sensor uploads.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         ],
         if (!connected || connecting) ...[
           const SizedBox(height: 16),

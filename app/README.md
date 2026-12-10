@@ -79,7 +79,7 @@ recovery and upload.
 
 The current demo frames are decoded by `lib/observations/simulated_esp32_adapter.dart`
 into the common `SensorObservation` format in `lib/observations/`. The adapter
-explicitly identifies the data as simulated, and its timestamp is the phone's
+uses the explicitly configured ESP32 source mode, and its timestamp is the phone's
 reception time. The queue preserves that flag and timestamp in its existing
 payload. The BLE transport and cloud schema remain specific to the current demo;
 the adapter interface alone does not add support for a medical instrument.
@@ -217,4 +217,11 @@ Before moving to another branch, test on the phone:
 
 ### App-generated abnormal demonstration
 
-For a simulated-data demonstration, append `--dart-define=ENABLE_APP_DEMO=true` to the usual configured Flutter run command. During a trip, tap the demo button for a ten-second sequence, or hold it for longer than half a second and release to stop. The app stops the sequence if it leaves the foreground or the trip ends. The app-generated readings are separately identified as `app-demo`, travel through the same durable upload queue, and are labelled on the dashboard. Simulated ESP32 readings are temporarily suppressed in the app during the sequence and resume afterward. Already queued readings may arrive later. The control is disabled by default and the model output is only for a research demonstration.
+To enable the demonstration, append `--dart-define=ENABLE_APP_DEMO=true` and the appropriate `--dart-define=ESP32_SENSOR_MODE=real` or `--dart-define=ESP32_SENSOR_MODE=simulated` to the usual configured Flutter run command. During a trip, tap the demo button for a ten-second sequence, or hold it for longer than half a second and release to stop. The app stops the sequence if it leaves the foreground or the trip ends. The app-generated readings are separately identified as `app-demo`, travel through the same durable upload queue, and are labelled on the dashboard. ESP32 sensor observations are not queued during the sequence and resume afterward; this pauses live sensor uploads during the demo. Already queued readings may arrive later. The control is disabled by default and the model output is only for a research demonstration.
+
+
+### ESP32 sensor source mode
+
+The ESP32 BLE frames do not identify whether readings are simulated. Set `--dart-define=ESP32_SENSOR_MODE=real` for the MAX30102/DS18B20 firmware, or `--dart-define=ESP32_SENSOR_MODE=simulated` for the earlier simulated firmware. Match this value to the firmware actually installed. If missing or invalid, sensor observations are not decoded or queued and the trip screen reports that uploads are disabled. The app cannot independently verify this setting.
+
+The abnormal demo control is available in either explicitly configured sensor mode with `ENABLE_APP_DEMO=true`; the app visibly indicates that sensor uploads are paused while it runs. Real sensor observations have `simulated: false`; they use MQTT and cannot fall back to the unencrypted demo CoAP transport. The simulated-only ML models reject real observations. Values from the sensors and their processing are prototype measurements and are not clinically validated.

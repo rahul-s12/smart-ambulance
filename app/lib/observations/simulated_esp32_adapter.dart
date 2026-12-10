@@ -2,13 +2,15 @@ import 'dart:math' as math;
 
 import 'sensor_observation.dart';
 
-/// Decodes the current ESP32 demo firmware frames, which are simulated.
-/// This is not a general-purpose decoder for commercial medical devices.
-class SimulatedEsp32Adapter implements SensorAdapter<List<int>> {
-  const SimulatedEsp32Adapter();
+/// Decodes this project's ESP32 frames. Their format does not identify source.
+/// The configured mode must match the firmware installed on the device.
+class Esp32ObservationAdapter implements SensorAdapter<List<int>> {
+  const Esp32ObservationAdapter({required this.simulated});
+  final bool? simulated;
 
   @override
   SensorObservation? decode(List<int> frame, {required DateTime receivedAt}) {
+    if (simulated == null) return null;
     if (frame.length < 16 || frame.any((byte) => byte < 0 || byte > 255)) {
       return null;
     }
@@ -30,7 +32,7 @@ class SimulatedEsp32Adapter implements SensorAdapter<List<int>> {
       value: value.toDouble(),
       unit: metric.$2,
       observedAt: receivedAt,
-      simulated: true,
+      simulated: simulated!,
     );
   }
 }
