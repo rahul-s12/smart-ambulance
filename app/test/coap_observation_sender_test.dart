@@ -23,6 +23,7 @@ void main() {
       final body = jsonDecode(utf8.decode(request.sublist(marker + 1))) as Map;
       expect(body['token'], 'demo-token');
       expect(body['observation']['readingId'], 'reading-1');
+      expect(body['observation']['source']['simulated'], false);
       received++;
       final payload = utf8.encode(
         jsonEncode({
@@ -52,7 +53,7 @@ void main() {
     );
     final item = <String, Object?>{
       'readingId': 'reading-1',
-      'source': {'simulated': true},
+      'source': {'simulated': false},
     };
     try {
       await sender.send(item);
@@ -65,7 +66,7 @@ void main() {
     }
   });
 
-  test('rejects non-simulated readings and public endpoints', () async {
+  test('rejects public endpoints', () async {
     final public = CoapObservationSender(
       url: 'coap://8.8.8.8',
       token: 'demo-token',
@@ -77,18 +78,6 @@ void main() {
       }),
       throwsStateError,
     );
-    final private = CoapObservationSender(
-      url: 'coap://127.0.0.1',
-      token: 'demo-token',
-    );
-    await expectLater(
-      private.send({
-        'readingId': 'x',
-        'source': {'simulated': false},
-      }),
-      throwsStateError,
-    );
     public.close();
-    private.close();
   });
 }

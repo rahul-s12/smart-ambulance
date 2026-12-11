@@ -1,7 +1,6 @@
 import 'telemetry_queue.dart';
 
-/// Explicitly enabled demo fallback. Never sends non-simulated observations
-/// over the unencrypted CoAP transport.
+/// Explicitly enabled, unencrypted CoAP fallback for trusted demo networks.
 class FallbackObservationSender implements ObservationSender {
   FallbackObservationSender(
     this.primary,
@@ -37,12 +36,6 @@ class FallbackObservationSender implements ObservationSender {
       } catch (_) {
         _nextProbe = _clock().add(probeInterval);
       }
-    }
-    final source = observation['source'];
-    if (source is! Map || source['simulated'] != true) {
-      throw StateError(
-        'Insecure CoAP fallback is limited to simulated readings.',
-      );
     }
     await fallback.send(observation);
     _setActive('CoAP demo');

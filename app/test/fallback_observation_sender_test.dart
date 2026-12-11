@@ -27,7 +27,7 @@ void main() {
     );
     final item = <String, Object?>{
       'readingId': 'same-id',
-      'source': {'type': 'ble', 'simulated': true},
+      'source': {'type': 'ble', 'simulated': false},
     };
     await sender.send(item);
     await sender.send(item);
@@ -40,7 +40,7 @@ void main() {
     expect(fallback.sent.length, 2);
   });
 
-  test('never downgrades rejected or non-simulated observations', () async {
+  test('never downgrades explicitly rejected observations', () async {
     final primary = FakeSender()
       ..error = const TelemetryRejectedException('bad data');
     final fallback = FakeSender();
@@ -50,13 +50,6 @@ void main() {
         'source': {'simulated': true},
       }),
       throwsA(isA<TelemetryRejectedException>()),
-    );
-    primary.error = StateError('offline');
-    await expectLater(
-      sender.send({
-        'source': {'simulated': false},
-      }),
-      throwsStateError,
     );
     expect(fallback.sent, isEmpty);
   });

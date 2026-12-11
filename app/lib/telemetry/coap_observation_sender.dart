@@ -6,7 +6,7 @@ import 'package:coap/coap.dart';
 
 import 'telemetry_queue.dart';
 
-/// Unencrypted CoAP is available only for simulated data on a private network.
+/// Unencrypted CoAP for explicitly enabled demonstrations on a private network.
 class CoapObservationSender implements ObservationSender {
   CoapObservationSender({required this.url, required this.token});
   final String url, token;
@@ -38,9 +38,6 @@ class CoapObservationSender implements ObservationSender {
         'Configure the demo CoAP URL with a private IPv4 address and token.',
       );
     }
-    final source = observation['source'];
-    if (source is! Map || source['simulated'] != true)
-      throw StateError('Plain CoAP is limited to simulated readings.');
     final id = observation['readingId'];
     if (id is! String || id.isEmpty)
       throw const FormatException('Missing reading ID.');

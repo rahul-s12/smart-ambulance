@@ -138,8 +138,13 @@ append these defines to the existing MQTT/cloud `flutter run` command:
 Use the computer's private IPv4 address rather than `localhost` on the phone,
 and the same separate demo token as the cloud's `COAP_INGEST_TOKEN`. The cloud
 receiver must bind a reachable interface and the network/firewall must allow
+<<<<<<< HEAD
 UDP. Use an isolated trusted network; the phone's fallback only sends simulated
 readings, including app-demo observations. The cloud receiver does not independently enforce that restriction. Plain CoAP exposes the token and data and cannot authenticate the
+=======
+UDP. Use an isolated trusted network; this fallback can send both real sensor
+and simulated demo readings. Plain CoAP exposes the token and data and cannot authenticate the
+>>>>>>> app
 acknowledgement, so do not use it for real patient data or production. Only
 private IPv4 or loopback destinations are accepted. The simulated flag comes
 from the gateway and is not independently verified.
@@ -221,4 +226,8 @@ To enable the demonstration, append `--dart-define=ENABLE_APP_DEMO=true` and the
 
 The ESP32 BLE frames do not identify whether readings are simulated. Set `--dart-define=ESP32_SENSOR_MODE=real` for the MAX30102/DS18B20 firmware, or `--dart-define=ESP32_SENSOR_MODE=simulated` for the earlier simulated firmware. Match this value to the firmware actually installed. If missing or invalid, sensor observations are not decoded or queued and the trip screen reports that uploads are disabled. The app cannot independently verify this setting.
 
+<<<<<<< HEAD
 The abnormal demo control is available in either explicitly configured sensor mode with `ENABLE_APP_DEMO=true`; the app visibly indicates that sensor uploads are paused while it runs. Real sensor observations have `simulated: false`; they use MQTT and cannot fall back to the unencrypted demo CoAP transport. The research model service rejects real observations by default; an explicit cloud and model-service opt-in enables research-only results. Values from the sensors and their processing are prototype measurements and are not clinically validated.
+=======
+The abnormal demo control is available in either explicitly configured sensor mode with `ENABLE_APP_DEMO=true`; the app visibly indicates that sensor uploads are paused while it runs. Real sensor observations have `simulated: false` and can fall back to unencrypted demo CoAP when explicitly enabled. Research-only predictions on real sensor observations require the corresponding cloud and model-service opt-in. Values from the sensors and their processing are prototype measurements and are not clinically validated.
+>>>>>>> app
