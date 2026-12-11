@@ -82,6 +82,9 @@ td { border-top: 1px solid var(--line); font-size: 14px; }
 .model-summary { margin-top: 16px; padding: 16px; }
 .model-summary p { color: var(--muted); font-size: 13px; margin-top: 5px; }
 .model-summary-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.vital strong.normal, .model-summary-heading strong.normal { color: #69e5a4; }
+.vital strong.abnormal, .model-summary-heading strong.critical { color: #ff8585; }
+.vital strong.pending, .model-summary-heading strong.unavailable { color: var(--muted); }
 .model-details { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
 .model-details summary { color: var(--accent); cursor: pointer; font-size: 13px; font-weight: 600; }
 .model-details p { margin-top: 10px; }
