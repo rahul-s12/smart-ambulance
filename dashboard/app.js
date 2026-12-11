@@ -1,7 +1,8 @@
 const $ = (selector) => document.querySelector(selector);
 const state = { ambulanceId: null, readings: [], location: null, trip: null, stream: null, polling: null, generation: 0, locationRevision: 0, observationRevision: 0, predictionSignature: null, predictionGeneration: 0, predictionInFlight: false, predictionRetryAt: 0, predictionObservedAt: null, predictionInputType: null, activeInputType: null, example: false, alertStates: {}, alertTimer: null, demoContext: null };
-const predictionMaxAgeMs = 120000;
-const isFresh = (observedAt) => Number.isFinite(Date.parse(observedAt)) && Date.now() - Date.parse(observedAt) < predictionMaxAgeMs;
+// Sensors normally publish about once a second; expire each metric independently.
+const observationMaxAgeMs = 10000;
+const isFresh = (observedAt) => Number.isFinite(Date.parse(observedAt)) && Date.now() - Date.parse(observedAt) < observationMaxAgeMs;
 const metric = (name, value, suffix = '') => { $(name).textContent = value == null ? '—' : `${value}${suffix}`; };
 const dateTime = (value) => new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(value));
 
@@ -71,8 +72,9 @@ function renderLatest() {
   $('#lastUpdated').textContent = latest ? `Latest observation: ${age(latest.observedAt)}` : 'No telemetry received';
   for (const [name, valueSelector, statusSelector] of [['heartRateBpm', '#heartRate', '#heartStatus'], ['spo2Percent', '#spo2', '#spo2Status'], ['temperatureC', '#temperature', '#temperatureStatus']]) {
     const reading = state.readings.find((item) => item.metric === name);
-    metric(valueSelector, reading ? (name === 'temperatureC' ? reading.value.toFixed(1) : reading.value) : null);
-    $(statusSelector).textContent = reading ? `${age(reading.observedAt)} · ${sourceName(reading)}` : 'Awaiting observation';
+    const fresh = reading && isFresh(reading.observedAt);
+    metric(valueSelector, fresh ? (name === 'temperatureC' ? reading.value.toFixed(1) : reading.value) : null);
+    $(statusSelector).textContent = fresh ? `${age(reading.observedAt)} · ${sourceName(reading)}` : reading ? `No recent reading · last ${age(reading.observedAt)}` : 'Awaiting observation';
   }
 }
 function age(value) {
@@ -180,8 +182,7 @@ function setOverallUnavailable(reason) {
 function renderOverall(predictions, reading) {
   const result = overallDemoClassification(predictions, reading);
   if (result.status === 'unavailable') { setOverallUnavailable(result.reason); return; }
-  const mode = reading.source.type === 'device' ? 'experimental' : 'demo';
-  $('#overallStatus').textContent = result.status === 'critical' ? `Abnormal · ${mode}` : `Normal · ${mode}`;
+  $('#overallStatus').textContent = result.status === 'critical' ? 'Abnormal' : 'Normal';
   $('#overallStatus').className = result.status;
   $('#overallReason').textContent = result.reason;
   const when = reading.observedAt && !Number.isNaN(Date.parse(reading.observedAt)) ? new Date(reading.observedAt).toLocaleString() : 'unknown';
@@ -218,7 +219,7 @@ function updateAlertPopup(predictions, reading) {
   }
   if (!newAlerts.length) return;
   $('#alertPopupMessage').textContent = newAlerts.join(' · ');
-  $('#alertPopupTitle').textContent = reading.source.type === 'device' ? 'Experimental model result' : 'Simulated model alert';
+  $('#alertPopupTitle').textContent = 'Model alert';
   $('#alertPopupTime').textContent = `Reading: ${reading.observedAt && !Number.isNaN(Date.parse(reading.observedAt)) ? new Date(reading.observedAt).toLocaleString() : 'time unavailable'}`;
   $('#alertPopup').hidden = false;
   clearTimeout(state.alertTimer);
@@ -233,10 +234,10 @@ function renderPrediction(prefix, prediction, result) {
   const severity = demoSeverity(predictionKeys[prefix], prediction.label);
   if (!severity) { label.textContent = 'Unavailable'; label.className = 'pending'; time.textContent = 'Unknown model label'; evalElement.textContent = 'Evaluation unavailable'; return; }
   const abnormal = severity === 'Abnormal';
-  label.textContent = result.inputType === 'real-sensor' ? `${prediction.label} · experimental` : abnormal ? 'Abnormal · demo' : 'Normal';
+  label.textContent = abnormal ? 'Abnormal' : 'Normal';
   label.className = abnormal ? 'alert' : '';
   const when = result.observedAt && !Number.isNaN(Date.parse(result.observedAt)) ? new Date(result.observedAt).toLocaleString() : 'unknown';
-  time.textContent = abnormal ? `Model label: ${prediction.label} · Reading: ${when}` : `Reading: ${when}`;
+  time.textContent = `Reading: ${when}`;
   const e = prediction.evaluation;
   const pct = (v) => typeof v === 'number' && Number.isFinite(v) ? `${(100 * v).toFixed(2)}%` : '—';
   const score = (v) => typeof v === 'number' && Number.isFinite(v) ? v.toFixed(4) : '—';
@@ -322,7 +323,7 @@ async function updateDemoPredictions() {
     for (const [prefix, name] of demoMetrics) renderPrediction(prefix, result.predictions?.[predictionKeys[prefix]], { ...result, inputType, observedAt: result.observedAtByMetric?.[name] });
     renderOverall(result.predictions, predictedReading);
     updateAlertPopup(result.predictions, predictedReading);
-    $('#predictionStatus').textContent = inputType === 'real-sensor' ? 'Experimental output for real sensor readings. Not a clinical assessment.' : 'App-demo output for simulated readings. Not a clinical assessment.';
+    $('#predictionStatus').textContent = inputType === 'real-sensor' ? 'Model output for sensor readings.' : 'Model output for app-demo readings.';
   } catch {
     if (generation === state.predictionGeneration && !state.example) { state.predictionRetryAt = Date.now() + 5000; state.predictionSignature = null; markPredictionsUnavailable('Prediction unavailable. Retrying shortly.'); }
   } finally {

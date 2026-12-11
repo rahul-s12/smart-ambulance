@@ -36,21 +36,21 @@
             <h3>Heart rate</h3>
             <div class="measure"><strong id="heartRate">—</strong> BPM</div>
             <p id="heartStatus">Awaiting observation</p>
-            <p id="heartChange" hidden></p><p>Experimental model: <strong id="heartPrediction">Unavailable</strong></p><p id="heartPredictionTime"></p>
+            <p id="heartChange" hidden></p><p>Model: <strong id="heartPrediction">Unavailable</strong></p><p id="heartPredictionTime"></p>
             <canvas id="heartRateChart" role="img" aria-label="Heart rate trend in BPM"></canvas>
           </article>
           <article class="vital oxygen">
             <h3>Oxygen saturation</h3>
             <div class="measure"><strong id="spo2">—</strong> %</div>
             <p id="spo2Status">Awaiting observation</p>
-            <p id="spo2Change" hidden></p><p>Experimental model: <strong id="spo2Prediction">Unavailable</strong></p><p id="spo2PredictionTime"></p>
+            <p id="spo2Change" hidden></p><p>Model: <strong id="spo2Prediction">Unavailable</strong></p><p id="spo2PredictionTime"></p>
             <canvas id="spo2Chart" role="img" aria-label="Oxygen saturation trend in %"></canvas>
           </article>
           <article class="vital temperature">
             <h3>Temperature</h3>
             <div class="measure"><strong id="temperature">—</strong> °C</div>
             <p id="temperatureStatus">Awaiting observation</p>
-            <p id="temperatureChange" hidden></p><p>Experimental model: <strong id="temperaturePrediction">Unavailable</strong></p><p id="temperaturePredictionTime"></p>
+            <p id="temperatureChange" hidden></p><p>Model: <strong id="temperaturePrediction">Unavailable</strong></p><p id="temperaturePredictionTime"></p>
             <canvas id="temperatureChart" role="img" aria-label="Temperature trend in °C"></canvas>
           </article>
         </div>
@@ -81,7 +81,7 @@
         </div>
       </section>
     </main>
-    <div id="alertPopup" class="panel alert-popup" hidden role="status"><strong id="alertPopupTitle">Experimental model result</strong><p id="alertPopupMessage"></p><p id="alertPopupTime"></p><button id="alertPopupClose" type="button">Dismiss</button></div>
+    <div id="alertPopup" class="panel alert-popup" hidden role="status"><strong id="alertPopupTitle">Model alert</strong><p id="alertPopupMessage"></p><p id="alertPopupTime"></p><button id="alertPopupClose" type="button">Dismiss</button></div>
     <template id="rowTemplate"><tr><td class="reading-time"></td><td class="reading-metric"></td><td class="reading-value"></td><td><span class="reading-source"></span></td></tr></template>
     <script type="module" src="app.js"></script>
   </body>
