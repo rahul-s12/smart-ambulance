@@ -61,6 +61,15 @@ test('dashboard clears ended trips and ignores late locations', async () => {
   assert.equal(element('#heartRate').textContent, '82');
   assert.equal(element('#spo2').textContent, '98');
   assert.equal(element('#temperature').textContent, '36.8');
+  now += 8000;
+  stream.emit('device-observation', { ...reading, readingId: 'temp-fresh', metric: 'temperatureC', value: 37.1, observedAt: new Date(now).toISOString() });
+  now += 3000;
+  intervals.at(-1)();
+  assert.equal(element('#heartRate').textContent, '—');
+  assert.equal(element('#spo2').textContent, '—');
+  assert.equal(element('#temperature').textContent, '37.1');
+  assert.match(element('#heartStatus').textContent, /No recent reading/);
+  assert.equal(element('#heartPrediction').textContent, 'Unavailable');
   now += 121000;
   intervals.at(-1)();
   assert.equal(element('#heartPrediction').textContent, 'Unavailable');
@@ -123,8 +132,8 @@ test('real sensor results are experimental and delayed results cannot cross a de
   const sources = Object.fromEntries(metrics.map(metric => [metric, source]));
   requests.shift()({ ok: true, json: async () => ({ status: 'available', inputType: 'real-sensor', tripId: 'one', observationIds: ids, observedAtByMetric: times, sourcesByMetric: sources, predictions }) });
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(element('#heartPrediction').textContent, 'Normal · experimental');
-  assert.match(element('#predictionStatus').textContent, /real sensor/);
+  assert.equal(element('#heartPrediction').textContent, 'Normal');
+  assert.match(element('#predictionStatus').textContent, /sensor readings/);
   const later = new Date(Date.now() + 1000).toISOString();
   send('d', { type: 'app-demo', simulated: true }, later);
   assert.equal(element('#heartPrediction').textContent, 'Unavailable');

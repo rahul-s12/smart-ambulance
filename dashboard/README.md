@@ -43,6 +43,7 @@ is not a production access-control solution.
 
 - Displays ESP32 sensor observations and separately labelled app-generated demonstration observations for the selected active trip, using cloud history and live server-sent updates.
 - Shows heart rate, SpO₂ and temperature independently with their own observation age and source, with trends on Command centre and a table on Recent readings. Older replayed observations do not replace newer values.
+- Each current vital is cleared after 10 seconds without a fresh observation; its previous readings remain in the trend and recent history. Model results also become unavailable when an input is stale.
 - Shows the selected ambulance's last GPS coordinates, accuracy, destination, route distance and ETA when available, with the age of the fix and route. Data older than two minutes is labelled stale.
 - Enter an ambulance ID using **Other ID** when it does not appear in the list. Live updates arrive over the existing stream, with a 30-second refresh as a fallback.
 - Shows unavailable location and ETA without placeholder clinical values. Model results and alerts are experimental research demonstrations, not clinical assessments.
