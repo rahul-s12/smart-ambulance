@@ -11,7 +11,7 @@ This folder is the starting point for the Flutter application running on the amb
 - Upload through MQTT, use CoAP according to the agreed fallback policy, and process backend acceptance or rejection messages.
 - Display BLE connection, upload state, pending readings, cloud results, and data freshness.
 
-Physical sensor acquisition and OLED output are planned for `esp32/`. Durable server storage and authoritative processing belong to `cloud/`.
+Physical sensor acquisition and OLED output are implemented in `esp32/`. Durable server storage and authoritative processing belong to `cloud/`.
 
 ## How to use this folder
 
@@ -74,7 +74,7 @@ recovery and upload.
 
 ## BLE telemetry upload
 
-The current demo frames are decoded by `lib/observations/simulated_esp32_adapter.dart`
+The current ESP32 frames are decoded by `lib/observations/simulated_esp32_adapter.dart`
 into the common `SensorObservation` format in `lib/observations/`. The adapter
 uses the explicitly configured ESP32 source mode, and its timestamp is the phone's
 reception time. The queue preserves that flag and timestamp in its existing
@@ -87,7 +87,7 @@ The phone queues individual BLE observations in SQLite and removes them only
 after the cloud returns a matching durable acknowledgement. Pending observations
 survive app restarts and continue retrying while the app is open, including
 after the trip ends. Observations are queued only when a trip is active and the
-ESP32 is connected. Current ESP32 observations are simulated; readings are shown on the dashboard, not in the driver app.
+ESP32 is connected. Set the source mode to match the firmware; the current sensor firmware uses `real`. Readings are shown on the dashboard, not in the driver app.
 
 By default, telemetry uses EMQX over MQTT with TLS. Create a separate MQTT
 username/password for this phone in EMQX, and authorize it to publish only to
@@ -122,7 +122,7 @@ from the `dashboard` branch.
 
 For development only, `--dart-define=TELEMETRY_TRANSPORT=http` selects the
 previous HTTP uploader; also supply `CLOUD_API_BASE_URL` and the matching
-`TELEMETRY_INGEST_TOKEN`. Automatic CoAP fallback is disabled by default. The phone-to-cloud CoAP fallback still requires end-to-end verification.
+`TELEMETRY_INGEST_TOKEN`. Automatic CoAP fallback is disabled by default. Phone-to-cloud switching was demonstrated with simulated data; recheck it when changing configuration.
 
 ### CoAP fallback for an isolated demo
 
@@ -138,8 +138,8 @@ append these defines to the existing MQTT/cloud `flutter run` command:
 Use the computer's private IPv4 address rather than `localhost` on the phone,
 and the same separate demo token as the cloud's `COAP_INGEST_TOKEN`. The cloud
 receiver must bind a reachable interface and the network/firewall must allow
-UDP. Use an isolated trusted network; this fallback only accepts simulated BLE
-readings. Plain CoAP exposes the token and data and cannot authenticate the
+UDP. Use an isolated trusted network; the phone's fallback only sends simulated
+readings, including app-demo observations. The cloud receiver does not independently enforce that restriction. Plain CoAP exposes the token and data and cannot authenticate the
 acknowledgement, so do not use it for real patient data or production. Only
 private IPv4 or loopback destinations are accepted. The simulated flag comes
 from the gateway and is not independently verified.
@@ -221,4 +221,4 @@ To enable the demonstration, append `--dart-define=ENABLE_APP_DEMO=true` and the
 
 The ESP32 BLE frames do not identify whether readings are simulated. Set `--dart-define=ESP32_SENSOR_MODE=real` for the MAX30102/DS18B20 firmware, or `--dart-define=ESP32_SENSOR_MODE=simulated` for the earlier simulated firmware. Match this value to the firmware actually installed. If missing or invalid, sensor observations are not decoded or queued and the trip screen reports that uploads are disabled. The app cannot independently verify this setting.
 
-The abnormal demo control is available in either explicitly configured sensor mode with `ENABLE_APP_DEMO=true`; the app visibly indicates that sensor uploads are paused while it runs. Real sensor observations have `simulated: false`; they use MQTT and cannot fall back to the unencrypted demo CoAP transport. The simulated-only ML models reject real observations. Values from the sensors and their processing are prototype measurements and are not clinically validated.
+The abnormal demo control is available in either explicitly configured sensor mode with `ENABLE_APP_DEMO=true`; the app visibly indicates that sensor uploads are paused while it runs. Real sensor observations have `simulated: false`; they use MQTT and cannot fall back to the unencrypted demo CoAP transport. The research model service rejects real observations by default; an explicit cloud and model-service opt-in enables research-only results. Values from the sensors and their processing are prototype measurements and are not clinically validated.

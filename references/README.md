@@ -20,4 +20,4 @@ This folder holds external material supporting the design and implementation: se
 
 ## Current state
 
-No supporting reference material has been collected here yet. `.gitkeep` preserves the planned location.
+The `component-interfacing/` folder contains earlier MAX30100, MAX30102 and temperature sensor sketches. These are implementation references, not validated medical-device specifications.

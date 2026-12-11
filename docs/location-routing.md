@@ -41,4 +41,4 @@ setup; production must use HTTPS and disable clear-text traffic.
 
 The latest pending location for an active trip is persisted across app restarts, and the dashboard displays location and route freshness and ETA. Remaining work includes dispatcher-assigned destinations, complete offline journey history if needed, and more robust recovery after process termination or reboot.
 
-Location remains separate from simulated medical telemetry.
+Location remains separate from sensor telemetry and app-generated demonstration readings.

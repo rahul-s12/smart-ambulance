@@ -20,9 +20,10 @@ and readings are visible on the network and acknowledgements can be forged.
 Use it only on an isolated trusted demonstration network with simulated data,
 never as an automatic downgrade from secure MQTT for real data. A protected
 CoAP transport and secure credential provisioning remain necessary. The phone
-sender and automatic MQTT/CoAP switching are available for the isolated demo. Phone-to-cloud fallback still requires end-to-end verification.
+sender and automatic MQTT/CoAP switching are available for the isolated demo. Phone-to-cloud switching has been demonstrated with simulated data; recheck it when changing configuration.
+The phone restricts CoAP fallback to readings marked simulated, but the receiver does not independently enforce that restriction. Do not expose this receiver to real readings or untrusted clients.
 
-This is the MongoDB-backed backend for the hospital dashboard. It receives individual ESP32 BLE observations through the phone and receives GPS locations with optional OSRM ETA. The cloud no longer generates simulated vitals. The current ESP32 firmware itself generates simulated vitals, which remain labelled accordingly.
+This is the MongoDB-backed backend for the hospital dashboard. It receives individual ESP32 BLE observations through the phone and receives GPS locations with optional OSRM ETA. The cloud no longer generates simulated vitals. The current ESP32 firmware reads prototype physical sensors; the optional app-generated abnormal scenario is labelled as simulated.
 
 ## Responsibilities
 
@@ -55,7 +56,7 @@ The backend defaults to IPv4 (`MONGODB_IP_FAMILY=4`) because recent Node release
 | `GET /health` | Reports backend and storage status. |
 | `GET /api/ambulances` | Lists ambulances with a trip record and their trip status. |
 | `GET /api/ambulances/{id}/observations?limit=30` | Returns recent ESP32 observations for the active trip, newest observed time first. Returns an empty list if no trip is active. |
-| `GET /api/ambulances/{id}/prediction` | Research-only model results for the active trip's latest simulated per-metric observations, with observation IDs and times. |
+| `GET /api/ambulances/{id}/prediction` | Research-only model results for the active trip's latest eligible per-metric observations, with observation IDs and times. |
 | `POST /api/demo/alert-example` | Predicts a synthetic example without storing it. |
 | `GET /api/stream` | Server-sent `device-observation`, `location`, and `trip` events. |
 
@@ -65,7 +66,7 @@ The former `/api/telemetry`, `/latest`, and `/readings` simulator endpoints have
 
 This prototype connects the latest per-metric observations from the active trip to an optional Python model service. Real BLE sensor inputs are refused by default. The app-generated abnormal scenario remains separately identified as simulated. Setting `EXPERIMENTAL_REAL_SENSOR_ML=true` for both the cloud backend and Python model service permits experimental predictions on real BLE observations. The source and observation time for each metric remain attached to the result. If real and simulated inputs are mixed during a transition, prediction waits for consistent sources. The existing dataset's alerts appear to be derived from the input measurements; these outputs are demonstrations of label reproduction, not validated clinical predictions. Do not use them for diagnosis, treatment, or emergency decisions.
 
-For the dashboard demonstration, the existing binary alert labels High, Low, and Abnormal are displayed as **Abnormal · demo**, while Normal remains Normal. The original model label remains visible beside the reading time and in the API. This is only a display mapping, not a model trained to assess critical severity. It must not be used to infer clinical urgency. The source dataset does not contain moderate or critical labels.
+For the dashboard demonstration, the existing binary alert labels High, Low, and Abnormal are displayed as Abnormal, while Normal remains Normal. The API retains the original model label. This is only a display mapping, not a model trained to assess critical severity. It must not be used to infer clinical urgency. The source dataset does not contain moderate or critical labels.
 
 The earlier notebook's models require five vital-sign inputs and cannot be deployed unchanged on this feed. The training script builds three separate pipelines, each using only its matching vital. It makes a stratified 80/20 split and compares logistic regression, random forest, gradient boosting and XGBoost using three-fold cross-validation on up to 12,000 training records. For each algorithm it searches three configurations. It selects the lowest median single-reading prediction time among candidates within 0.002 macro-F1 of the best validation score, measured on the training subset. Timing varies by machine and is not an end-to-end latency guarantee. It then fits the selected model on the full training split and evaluates it on the untouched test split. Results and candidate comparisons are saved in `ml/models/evaluation.json` and `ml/models/model_comparison.json`. Model selection does not use test metrics. The resulting models must be validated on independent, representative data before any other use.
 
@@ -109,7 +110,7 @@ Send one JSON record per BLE observation, using a stable `readingId` on retries:
 }
 ```
 
-Supported metric/unit pairs are `heartRateBpm`/`bpm`, `spo2Percent`/`percent`, and `temperatureC`/`celsius`. `observedAt` is the phone's UTC reception time, not the ESP32 uptime; `tripId` and `deviceId` are supplied by the gateway and are not verified against an authoritative registry. The current ESP32 firmware generates simulated values, so its gateway must set `simulated: true`. This flag is provided by the client and is not independently verified.
+Supported metric/unit pairs are `heartRateBpm`/`bpm`, `spo2Percent`/`percent`, and `temperatureC`/`celsius`. `observedAt` is the phone's UTC reception time, not the ESP32 uptime; `tripId` and `deviceId` are supplied by the gateway and are not verified against an authoritative registry. The current sensor firmware requires the gateway to set `simulated: false`; the optional app-generated abnormal scenario must be labelled simulated. This flag is provided by the client and is not independently verified.
 
 `201` confirms MongoDB stored a new observation. Repeating the same ID and data returns `200` with `duplicate: true`; reusing an ID with different content returns `409`. A `503` means no durable acknowledgement was issued and the client must retain and retry the observation. This endpoint never accepts into the memory fallback. Only newly accepted observations belonging to the current active trip generate `device-observation` events. Dashboard clients must also check the event's trip ID and timestamp; a delayed offline replay may be older than an already displayed reading.
 
@@ -123,7 +124,7 @@ For a gateway ID containing 1–64 letters, digits, underscores or hyphens:
 - Subscribe to `smart-ambulance/v1/gateways/{gatewayId}/acknowledgements` before publishing, and correlate each acknowledgement by `readingId`.
 - Remove a queued reading only for `status: "accepted"` with `durable: true` and the matching `readingId`. `duplicate: true` confirms a previously stored identical record. `status: "retry"`, a missing acknowledgement or connection loss means keep the record and retry with the same ID and content. `status: "rejected"` indicates invalid data or a conflicting ID; keep it for inspection rather than retrying blindly. A broker QoS acknowledgement alone is not a storage acknowledgement.
 
-Acknowledgements use QoS 1 and are not retained. Malformed JSON, invalid/missing reading IDs, retained messages and payloads larger than 8192 bytes receive no application acknowledgement; the gateway must treat that as unconfirmed. The subscriber uses a clean MQTT session, so the gateway must retry unconfirmed messages if either side disconnects. Observation deduplication is shared across HTTP and MQTT. The current phone app still uploads by HTTP; MQTT publishing on the phone is the next milestone.
+Acknowledgements use QoS 1 and are not retained. Malformed JSON, invalid/missing reading IDs, retained messages and payloads larger than 8192 bytes receive no application acknowledgement; the gateway must treat that as unconfirmed. The subscriber uses a clean MQTT session, so the gateway must retry unconfirmed messages if either side disconnects. Observation deduplication is shared across HTTP and MQTT. The phone publishes observations over MQTT and uses HTTP for trip and location requests.
 
 Configure broker ACLs before use: each gateway may publish only to its own observations topic and subscribe only to its own acknowledgement topic; the cloud service must be the only client permitted to publish acknowledgements. The broker must authenticate individual gateway identities and bind their topic permissions to those identities. Without those ACLs an attacker could inject readings or forge durable acknowledgements; MQTT topic names alone do not authenticate a gateway. The current HTTP token does not authenticate MQTT clients.
 
@@ -165,4 +166,4 @@ Document required configuration names when implemented. Keep actual credentials,
 
 ## Current state
 
-MongoDB stores device observations. The phone publishes over MQTT, with an opt-in insecure CoAP fallback for isolated demonstrations. Research-only ML classifies app-demo observations and can optionally classify real sensor observations in experimental mode; the dashboard must support and clearly label experimental results. See [AI and live vitals setup](../docs/live-ai-setup.md) for model setup and verification.
+MongoDB stores device observations. The phone publishes over MQTT, with an opt-in insecure CoAP fallback for isolated demonstrations. Research-only ML classifies app-demo observations and can optionally classify real sensor observations in experimental mode; the dashboard displays these as research demonstration results, not clinical assessments. See [AI and live vitals setup](../docs/live-ai-setup.md) for model setup and verification.

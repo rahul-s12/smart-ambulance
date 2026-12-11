@@ -10,9 +10,9 @@ Success means demonstrating a documented real-device interface and reliable data
 
 ## Existing backbone and gaps
 
-- ESP-IDF firmware currently targets ESP32-C6 and publishes simulated observations using Generic Health Sensor Service UUID 0x1840.
-- Flutter receives the demonstration stream and phone GPS, associates observations with a demonstration trip, and persists individual observations in a retry queue for cloud upload. A clinical patient-session model remains planned.
-- The ESP32 generates simulated readings. The Node/MongoDB backend accepts individual BLE observations and stores their source metadata; the current schema has no measurement-quality field.
+- ESP-IDF firmware targets ESP32-C6, acquires prototype MAX30102 and DS18B20 readings, and publishes available observations using Generic Health Sensor Service UUID 0x1840.
+- Flutter receives the sensor stream and phone GPS, associates observations with a demonstration trip, and persists individual observations in a retry queue for cloud upload. A clinical patient-session model remains planned.
+- The optional app-generated abnormal scenario is simulated; ESP32 sensor readings use real-source metadata when configured correctly. The Node/MongoDB backend stores source metadata; the current schema has no measurement-quality field.
 - The dashboard displays the ESP32 feed with source and observation freshness. Real-device integration requires verified device-specific provenance and quality handling.
 - Using standard BLE UUIDs alone does not establish full Bluetooth profile conformance or compatibility with commercial devices. Validate message encoding, procedures, and security against the relevant specification before claiming interoperability.
 
@@ -82,7 +82,7 @@ A hobby temperature sensor can demonstrate the communication path, but does not 
 | Component | First demonstrator | Conditional expansion |
 | --- | --- | --- |
 | Android phone with BLE and internet | Reuse existing phone; receives devices and uploads readings | Managed rugged phone/tablet if field requirements justify it |
-| Existing ESP32-C6 development board | Reuse for existing simulated feed and suitable embedded adapters | Additional MCU only if the selected interface requires it |
+| Existing ESP32-C6 development board | Reuse for prototype sensor acquisition and suitable embedded adapters | Additional MCU only if the selected interface requires it |
 | One medical device with accessible output | Borrow/evaluate a documented BLE pulse oximeter or available monitor | Add more exact-model adapters after the first works |
 | Temperature source | Existing thermometer with manual entry, or documented connected thermometer | Compatible continuous probe/monitor integration |
 | BP source | Optional for first milestone | Connected NIBP instrument with approved cuff and accessible output |
@@ -130,7 +130,7 @@ The dashboard needs per-metric source, age, quality, and missing-data states. De
 | Phase | Work | Evidence of completion |
 | --- | --- | --- |
 | 1: equipment/interface audit | Obtain actual ambulance/lab model list; ask for manuals, interface access and sample data; complete compatibility matrix | One exact-model integration selected with accessible protocol and realistic access/cost |
-| 2: finish existing backbone | Deliver labelled simulated observations from phone through persistent queue and authenticated backend to dashboard | Phone restart, upload retry, duplicate and offline replay demonstrations |
+| 2: finish existing backbone | Deliver labelled prototype sensor and demonstration observations from phone through persistent queue and authenticated backend to dashboard | Phone restart, upload retry, duplicate and offline replay demonstrations |
 | 3: temperature workflow | Add manual thermometer entry first; add connected thermometer adapter when accessible | Displayed reading, site, source and original time preserved end to end; no fabricated repeated measurements |
 | 4: first automatic medical-device path | Integrate one documented oximeter or monitor; retain original device quality information | Side-by-side device/gateway/dashboard comparison within documented output resolution; independent source identity |
 | 5: resilience and association | Exercise two sources, disconnects, bad packets, old device memory, device reboot, clock uncertainty, phone restart and encounter change | No cross-patient mixing, duplicate records, invalid numeric substitution, or stale values presented as new |
