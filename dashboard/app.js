@@ -235,7 +235,7 @@ function renderPrediction(prefix, prediction, result) {
   if (!severity) { label.textContent = 'Unavailable'; label.className = 'pending'; time.textContent = 'Unknown model label'; evalElement.textContent = 'Evaluation unavailable'; return; }
   const abnormal = severity === 'Abnormal';
   label.textContent = abnormal ? 'Abnormal' : 'Normal';
-  label.className = abnormal ? 'alert' : '';
+  label.className = abnormal ? 'abnormal' : 'normal';
   const when = result.observedAt && !Number.isNaN(Date.parse(result.observedAt)) ? new Date(result.observedAt).toLocaleString() : 'unknown';
   time.textContent = `Reading: ${when}`;
   const e = prediction.evaluation;
